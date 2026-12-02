@@ -12,6 +12,8 @@ import { CONFIG } from '../config.js';
 import { state, logEvent, addVirus, markAgentDead } from '../state.js';
 import { createVirus } from '../core/virus.js';
 import { addToxicZone } from './environment.js';
+import { generateUUID } from '../utils/math.js';
+import { random } from '../utils/rng.js';
 
 /**
  * Event types
@@ -33,11 +35,19 @@ export const EVENT_TYPES = {
 let activeEvents = [];
 
 /**
+ * Reset events module state for deterministic resets
+ */
+export function resetEvents() {
+    activeEvents = [];
+    rescueHistory.length = 0;
+}
+
+/**
  * Process events each tick
  */
 export function processEvents(dt) {
     // Check for new random events
-    if (Math.random() < CONFIG.CATASTROPHE_CHANCE * dt) {
+    if (random() < CONFIG.CATASTROPHE_CHANCE * dt) {
         triggerRandomEvent();
     }
 
@@ -53,7 +63,7 @@ export function processEvents(dt) {
  */
 function triggerRandomEvent() {
     const events = Object.values(EVENT_TYPES);
-    const type = events[Math.floor(Math.random() * events.length)];
+    const type = events[Math.floor(random() * events.length)];
 
     triggerEvent(type);
 }
@@ -91,54 +101,54 @@ export function triggerEvent(type, options = {}) {
  */
 function createEvent(type, options = {}) {
     const baseEvent = {
-        id: Date.now().toString(36) + Math.random().toString(36).substr(2),
+        id: generateUUID(),
         type,
         startTick: state.tick,
-        severity: options.severity || 0.5 + Math.random() * 0.5,
-        duration: options.duration || 200 + Math.random() * 300,
+        severity: options.severity || 0.5 + random() * 0.5,
+        duration: options.duration || 200 + random() * 300,
         age: 0,
         position: options.position || {
-            x: Math.random() * CONFIG.WORLD_WIDTH,
-            y: Math.random() * CONFIG.WORLD_HEIGHT
+            x: random() * CONFIG.WORLD_WIDTH,
+            y: random() * CONFIG.WORLD_HEIGHT
         },
-        radius: options.radius || 100 + Math.random() * 200
+        radius: options.radius || 100 + random() * 200
     };
 
     // Type-specific properties
     switch (type) {
         case EVENT_TYPES.TEMPERATURE_SPIKE:
-            baseEvent.temperatureChange = 0.3 + Math.random() * 0.4;
+            baseEvent.temperatureChange = 0.3 + random() * 0.4;
             break;
 
         case EVENT_TYPES.TEMPERATURE_DROP:
-            baseEvent.temperatureChange = -(0.3 + Math.random() * 0.4);
+            baseEvent.temperatureChange = -(0.3 + random() * 0.4);
             break;
 
         case EVENT_TYPES.RESOURCE_BLOOM:
-            baseEvent.resourceType = ['chemical_A', 'chemical_B'][Math.floor(Math.random() * 2)];
-            baseEvent.intensity = 0.5 + Math.random() * 0.5;
+            baseEvent.resourceType = ['chemical_A', 'chemical_B'][Math.floor(random() * 2)];
+            baseEvent.intensity = 0.5 + random() * 0.5;
             break;
 
         case EVENT_TYPES.RESOURCE_DEPLETION:
-            baseEvent.depletionRate = 0.3 + Math.random() * 0.4;
+            baseEvent.depletionRate = 0.3 + random() * 0.4;
             break;
 
         case EVENT_TYPES.VIRAL_OUTBREAK:
-            baseEvent.virusCount = 10 + Math.floor(Math.random() * 20);
+            baseEvent.virusCount = 10 + Math.floor(random() * 20);
             break;
 
         case EVENT_TYPES.TOXIC_BLOOM:
-            baseEvent.toxicity = 0.5 + Math.random() * 0.5;
+            baseEvent.toxicity = 0.5 + random() * 0.5;
             break;
 
         case EVENT_TYPES.METEOR_STRIKE:
-            baseEvent.damage = 0.7 + Math.random() * 0.3;
-            baseEvent.radius = 50 + Math.random() * 100;
+            baseEvent.damage = 0.7 + random() * 0.3;
+            baseEvent.radius = 50 + random() * 100;
             baseEvent.duration = 50; // Quick event
             break;
 
         case EVENT_TYPES.MUTATION_WAVE:
-            baseEvent.mutationBoost = 2 + Math.random() * 3;
+            baseEvent.mutationBoost = 2 + random() * 3;
             break;
     }
 
@@ -155,8 +165,8 @@ function applyEventStart(event) {
             for (let i = 0; i < event.virusCount; i++) {
                 const virus = createVirus({
                     position: {
-                        x: event.position.x + (Math.random() - 0.5) * event.radius,
-                        y: event.position.y + (Math.random() - 0.5) * event.radius
+                        x: event.position.x + (random() - 0.5) * event.radius,
+                        y: event.position.y + (random() - 0.5) * event.radius
                     }
                 });
                 addVirus(virus);
@@ -407,7 +417,7 @@ export function triggerCatastrophe(severity = 1) {
         EVENT_TYPES.RESOURCE_DEPLETION
     ];
 
-    const type = catastropheTypes[Math.floor(Math.random() * catastropheTypes.length)];
+    const type = catastropheTypes[Math.floor(random() * catastropheTypes.length)];
     return triggerEvent(type, { severity });
 }
 
@@ -472,9 +482,9 @@ export function evaluateEvolutionaryRescue(speciesMarker, catastropheType, sever
     let rescueSource = 'none';
     let rescueMutation = null;
 
-    if (Math.random() < rescueProbability) {
+    if (random() < rescueProbability) {
         // Population will be rescued - determine mechanism
-        if (geneticDiversity > 0.3 && Math.random() < 0.7) {
+        if (geneticDiversity > 0.3 && random() < 0.7) {
             // Rescue from standing variation (pre-existing alleles)
             rescueSource = 'standing_variation';
             rescueMutation = findRescueMutation(speciesMembers, catastropheType);
@@ -527,8 +537,8 @@ function calculateGeneticDiversity(members) {
     const sampleSize = Math.min(20, members.length);
 
     for (let i = 0; i < sampleSize; i++) {
-        const a = members[Math.floor(Math.random() * members.length)];
-        const b = members[Math.floor(Math.random() * members.length)];
+        const a = members[Math.floor(random() * members.length)];
+        const b = members[Math.floor(random() * members.length)];
         if (a === b) continue;
 
         // Use genome differences as proxy
@@ -605,7 +615,7 @@ function findRescueMutation(members, catastropheType) {
                 break;
 
             default:
-                score = Math.random();
+                score = random();
         }
 
         if (score > bestScore) {
@@ -635,8 +645,8 @@ function generateRescueMutation(catastropheType) {
     return {
         source: 'new',
         trait,
-        value: 0.3 + Math.random() * 0.4,  // Moderate to strong effect
-        selectionCoefficient: 0.1 + Math.random() * 0.2
+        value: 0.3 + random() * 0.4,  // Moderate to strong effect
+        selectionCoefficient: 0.1 + random() * 0.2
     };
 }
 
@@ -676,7 +686,7 @@ export function applyRescueMutation(speciesMarker, rescueMutation, agents) {
     const spreadProbability = 0.1;  // 10% of population initially gets the mutation
 
     for (const member of members) {
-        if (Math.random() < spreadProbability) {
+        if (random() < spreadProbability) {
             // Apply the rescue mutation to this individual
             switch (rescueMutation.trait) {
                 case 'heat_tolerance':

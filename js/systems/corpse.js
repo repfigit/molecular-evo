@@ -13,6 +13,7 @@ import { CONFIG } from '../config.js';
 import { state, logEvent } from '../state.js';
 import { generateUUID, distance } from '../utils/math.js';
 import { rememberFood, recordExperience } from '../core/agent.js';
+import { random } from '../utils/rng.js';
 
 // === NUTRIENT POOL ===
 // Tracks nutrient particles in the environment
@@ -49,13 +50,13 @@ function releaseNutrients(corpse, decayAmount) {
     if (nutrientAmount < 0.5) return;  // Minimum threshold
 
     // Create nutrient particle near corpse
-    const angle = Math.random() * Math.PI * 2;
-    const dist = Math.random() * 20;
+    const angle = random() * Math.PI * 2;
+    const dist = random() * 20;
     const nutrient = createNutrient(
         corpse.position.x + Math.cos(angle) * dist,
         corpse.position.y + Math.sin(angle) * dist,
         nutrientAmount,
-        NUTRIENT_TYPES[Math.floor(Math.random() * NUTRIENT_TYPES.length)]
+        NUTRIENT_TYPES[Math.floor(random() * NUTRIENT_TYPES.length)]
     );
 
     state.nutrients.push(nutrient);
@@ -105,7 +106,7 @@ export function processCorpseDecay(dt) {
 
         // NUTRIENT CYCLING: Natural decay releases nutrients
         // This returns matter to the nutrient pool
-        if (decayAmount > 0 && Math.random() < 0.3) {  // 30% chance per tick
+        if (decayAmount > 0 && random() < 0.3) {  // 30% chance per tick
             releaseNutrients(corpse, decayAmount);
         }
 

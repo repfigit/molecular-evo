@@ -12,6 +12,24 @@ import { CONFIG } from '../config.js';
 import { state, logEvent } from '../state.js';
 import { vec, distance, normalize, scale, add, subtract } from '../utils/math.js';
 import { isSameSpecies } from '../core/genome.js';
+import { applyImpulseToAgent } from './physics.js';
+import { random } from '../utils/rng.js';
+
+/**
+ * Safely read an agent's aggression trait (handles nested genome.social.competition.aggression)
+ */
+function getAggression(agent) {
+    const val = agent?.genome?.social?.competition?.aggression ?? agent?.genome?.social?.aggression;
+    return Number.isFinite(val) ? val : 0.3;
+}
+
+/**
+ * Reset competition module state for deterministic resets
+ */
+export function resetCompetition() {
+    displacementPressure.clear();
+    displacementDynamics.clear();
+}
 
 /**
  * Process all competition interactions
@@ -89,8 +107,8 @@ function processAgentInteraction(agent, other, dt) {
     applyNicheCompetition(agent, other, dist, dt);
 
     // Determine interaction type based on social traits
-    const agentAggression = agent.genome.social.aggression;
-    const otherAggression = other.genome.social.aggression;
+    const agentAggression = getAggression(agent);
+    const otherAggression = getAggression(other);
 
     // Check for territorial behavior
     if (dist < CONFIG.TERRITORIAL_RADIUS) {
@@ -126,14 +144,13 @@ function applyTerritorialPressure(agent, other, dist, dt) {
     const delta = subtract(agent.position, other.position);
     const len = Math.sqrt(delta.x * delta.x + delta.y * delta.y) || 1;
 
-    // Apply force to both agents
-    const force = strength * dt;
+    // Apply impulse to both agents (propagates to soft-body nodes)
+    const impulse = strength * dt;
+    const ix = (delta.x / len) * impulse;
+    const iy = (delta.y / len) * impulse;
 
-    agent.velocity.x += (delta.x / len) * force;
-    agent.velocity.y += (delta.y / len) * force;
-
-    other.velocity.x -= (delta.x / len) * force;
-    other.velocity.y -= (delta.y / len) * force;
+    applyImpulseToAgent(agent, ix, iy);
+    applyImpulseToAgent(other, -ix, -iy);
 }
 
 /**
@@ -141,10 +158,10 @@ function applyTerritorialPressure(agent, other, dist, dt) {
  */
 function shouldFight(agent, other, sameSpecies) {
     // Don't fight same species (usually)
-    if (sameSpecies && Math.random() > 0.1) return false;
+    if (sameSpecies && random() > 0.1) return false;
 
     // Both need some aggression
-    const avgAggression = (agent.genome.social.aggression + other.genome.social.aggression) / 2;
+    const avgAggression = (getAggression(agent) + getAggression(other)) / 2;
     if (avgAggression < 0.3) return false;
 
     // Proximity check
@@ -152,7 +169,7 @@ function shouldFight(agent, other, sameSpecies) {
     if (dist > CONFIG.COMBAT_RANGE) return false;
 
     // Random chance based on aggression
-    return Math.random() < avgAggression * 0.1;
+    return random() < avgAggression * 0.1;
 }
 
 /**
@@ -169,7 +186,7 @@ function processCombat(agent, other, dt) {
 
     const damage = CONFIG.COMBAT_DAMAGE * dt;
 
-    if (Math.random() < agentWinChance) {
+    if (random() < agentWinChance) {
         // Agent wins this exchange
         other.energy -= damage;
         agent.energy -= damage * 0.3; // Winner takes some damage too
@@ -185,7 +202,7 @@ function processCombat(agent, other, dt) {
     }
 
     // Log significant combat
-    if (Math.random() < 0.01) {
+    if (random() < 0.01) {
         logEvent('combat', {
             attacker: agent.id,
             defender: other.id,
@@ -206,7 +223,7 @@ function calculateCombatPower(agent) {
     power *= (0.5 + agent.energy / agent.genome.metabolism.storage_capacity * 0.5);
 
     // Aggression bonus
-    power *= (1 + agent.genome.social.aggression * 0.5);
+    power *= (1 + getAggression(agent) * 0.5);
 
     // Size bonus (more nodes = more powerful)
     power *= (1 + agent.genome.nodes.length * 0.1);
@@ -223,7 +240,7 @@ function shouldFlee(agent, other) {
     const otherPower = calculateCombatPower(other);
 
     // Flee if significantly weaker and other is aggressive
-    if (otherPower > agentPower * 1.5 && other.genome.social.aggression > 0.5) {
+    if (otherPower > agentPower * 1.5 && getAggression(other) > 0.5) {
         return true;
     }
 
@@ -244,10 +261,9 @@ function processFlee(agent, other, dt) {
     const len = Math.sqrt(delta.x * delta.x + delta.y * delta.y) || 1;
 
     // Flee speed based on fear (inverse of aggression)
-    const fleeStrength = (1 - agent.genome.social.aggression) * CONFIG.FLEE_SPEED * dt;
+    const fleeStrength = (1 - getAggression(agent)) * CONFIG.FLEE_SPEED * dt;
 
-    agent.velocity.x += (delta.x / len) * fleeStrength;
-    agent.velocity.y += (delta.y / len) * fleeStrength;
+    applyImpulseToAgent(agent, (delta.x / len) * fleeStrength, (delta.y / len) * fleeStrength);
 }
 
 /**
@@ -255,8 +271,8 @@ function processFlee(agent, other, dt) {
  */
 function processResourceStealing(thief, victim, dt) {
     // Stealing chance based on aggression difference
-    const stealChance = thief.genome.social.aggression - victim.genome.social.aggression * 0.5;
-    if (Math.random() > stealChance) return;
+    const stealChance = getAggression(thief) - getAggression(victim) * 0.5;
+    if (random() > stealChance) return;
 
     // Amount stolen
     const stealAmount = Math.min(
@@ -402,7 +418,7 @@ export function getDisplacementStats(agents, spatialHash) {
     const sizes = [];
 
     for (let i = 0; i < sampleSize; i++) {
-        const agent = living[Math.floor(Math.random() * living.length)];
+        const agent = living[Math.floor(random() * living.length)];
         sizes.push(agent.genome.nodes.length);
         foodDiversity.add(agent.genome.metabolism.primary_food);
 
@@ -479,11 +495,12 @@ export function getCompetitionStats() {
     for (const agent of state.agents) {
         if (!agent.alive) continue;
 
-        totalAggression += agent.genome.social.aggression;
+        const aggr = getAggression(agent);
+        totalAggression += aggr;
 
-        if (agent.genome.social.aggression > 0.6) {
+        if (aggr > 0.6) {
             aggressiveCount++;
-        } else if (agent.genome.social.aggression < 0.3) {
+        } else if (aggr < 0.3) {
             passiveCount++;
         }
     }
@@ -719,7 +736,7 @@ export function applyDisplacementMutation(genome, displacementPressure) {
     const mutationBias = displacementPressure.strength * 0.5;
 
     // Size displacement
-    if (displacementPressure.sizeSelection && Math.random() < mutationBias * 0.3) {
+    if (displacementPressure.sizeSelection && random() < mutationBias * 0.3) {
         // Add or remove nodes in the direction of selection
         if (displacementPressure.sizeSelection > 0 && genome.nodes.length < CONFIG.MAX_NODES) {
             // Selection for larger size - could add node
@@ -731,7 +748,7 @@ export function applyDisplacementMutation(genome, displacementPressure) {
     }
 
     // Efficiency displacement
-    if (displacementPressure.efficiencySelection && Math.random() < mutationBias * 0.3) {
+    if (displacementPressure.efficiencySelection && random() < mutationBias * 0.3) {
         const effChange = displacementPressure.efficiencySelection * 0.05;
         if (genome.metabolism) {
             genome.metabolism.efficiency = Math.max(0.1, Math.min(1,

@@ -1,0 +1,16 @@
+{
+  "name": "molecular-evolution-simulator",
+  "version": "2.0.0",
+  "description": "Deterministic soft-body artificial life and molecular evolution laboratory (zero-build ES modules)",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "lint": "node scripts/check-syntax.js",
+    "test": "node --test tests/*.test.js",
+    "smoke": "node scripts/browser-smoke.js",
+    "check": "npm run lint && npm test"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

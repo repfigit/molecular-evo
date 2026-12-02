@@ -5,6 +5,7 @@
 
 export const CONFIG = {
     // === SIMULATION ===
+    DEFAULT_SEED: 1337,
     TARGET_POPULATION: 150,
     TICKS_PER_GENERATION: 1000,
     DT: 0.016,                          // Time step (60fps)
@@ -92,7 +93,7 @@ export const CONFIG = {
     // === PHYSICS ===
     BASE_DRAG: 0.1,
     SURFACE_FRICTION: 0.3,
-    MAX_SPEED: 10,
+    PHYSICS_MAX_SPEED: 10,
     COLLISION_RESPONSE: 0.5,
     COLLISION_RADIUS: 5,                // Base collision radius per node
 
@@ -325,7 +326,7 @@ export const CONFIG = {
     ENABLE_PREDATION: true,
 
     // === PERFORMANCE ===
-    MAX_SPEED: 32,                      // Maximum speed multiplier
+    SIM_MAX_SPEED: 32,                  // Maximum speed multiplier
     TURBO_RENDER_INTERVAL: 10,          // Only render every N frames in turbo mode
     TURBO_GRAPH_INTERVAL: 300,          // Update graphs less frequently in turbo
 

@@ -12,6 +12,7 @@ import { CONFIG } from '../config.js';
 import { state, logEvent } from '../state.js';
 import { vec, distance } from '../utils/math.js';
 import { isSameSpecies, geneticDistance } from '../core/genome.js';
+import { random } from '../utils/rng.js';
 
 /**
  * Benefit types for symbiosis
@@ -77,7 +78,7 @@ function tryFormSymbiosis(agent, other, dt) {
         agent.genome.social.symbiosis_preference *
         other.genome.social.symbiosis_preference * 0.01 * dt;
 
-    if (Math.random() > formChance) return false;
+    if (random() > formChance) return false;
 
     // Determine host/symbiont relationship (larger = host)
     const agentSize = agent.genome.nodes.length;

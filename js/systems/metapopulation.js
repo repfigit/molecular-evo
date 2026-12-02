@@ -21,6 +21,7 @@ import { CONFIG } from '../config.js';
 import { state, logEvent } from '../state.js';
 import { neutralGeneticDistance } from '../core/genome.js';
 import { randomInt, randomRange, clamp, generateUUID } from '../utils/math.js';
+import { random } from '../utils/rng.js';
 
 // ============================================================================
 // HABITAT PATCH SYSTEM
@@ -333,7 +334,7 @@ export function processMigration(agents, dt) {
         // Check for migration triggers
         const migrationProbability = calculateMigrationProbability(agent, currentPatch, dt);
 
-        if (Math.random() < migrationProbability) {
+        if (random() < migrationProbability) {
             const targetPatch = selectMigrationTarget(agent, currentPatch);
             if (targetPatch) {
                 migrations.push({
@@ -415,10 +416,10 @@ function selectMigrationTarget(agent, currentPatch) {
     if (totalWeight <= 0) return null;
 
     // Roulette wheel selection
-    let random = Math.random() * totalWeight;
+    let roll = random() * totalWeight;
     for (let i = 0; i < weights.length; i++) {
-        random -= weights[i];
-        if (random <= 0) {
+        roll -= weights[i];
+        if (roll <= 0) {
             return habitatPatches[currentPatch.migration_corridors[i].target_patch];
         }
     }

@@ -19,6 +19,7 @@ import {
     getSignalingCost,
     calculateCondition
 } from './genome.js';
+import { random } from '../utils/rng.js';
 
 /**
  * Create a new agent from a genome
@@ -591,8 +592,8 @@ export function getMemoryGuidance(agent, currentX, currentY, currentTick) {
     // Add exploration tendency - prefer unvisited directions
     if (learningTraits.exploration_drive > 0.3 + biases.explore) {
         // Add some random exploration
-        guidanceX += (Math.random() - 0.5) * learningTraits.exploration_drive;
-        guidanceY += (Math.random() - 0.5) * learningTraits.exploration_drive;
+        guidanceX += (random() - 0.5) * learningTraits.exploration_drive;
+        guidanceY += (random() - 0.5) * learningTraits.exploration_drive;
     }
 
     // Normalize
@@ -710,7 +711,7 @@ export function shouldDie(agent) {
     // Mortality = baseline + exponential(age) after senescence threshold
     // Enhanced with pleiotropy-based aging acceleration
     const mortalityRate = calculateAgeMortality(agent, pleiotropyEffects);
-    if (Math.random() < mortalityRate) {
+    if (random() < mortalityRate) {
         return true;
     }
 
@@ -781,7 +782,7 @@ export function shouldEnterDormancy(agent, environmentalStress = 0) {
     const stressMultiplier = 1 + environmentalStress * 2;
     const energyMultiplier = 1 + (betHedging.dormancy_threshold - energyRatio) * 3;
 
-    return Math.random() < baseProbability * stressMultiplier * energyMultiplier * 0.01;
+    return random() < baseProbability * stressMultiplier * energyMultiplier * 0.01;
 }
 
 /**
@@ -815,11 +816,11 @@ export function shouldExitDormancy(agent, environmentalQuality = 0.5) {
 
     // Past target duration: high exit probability
     if (durationFactor > 1.0) {
-        return Math.random() < 0.1 * environmentFactor;
+        return random() < 0.1 * environmentFactor;
     }
 
     // Before target: lower exit probability
-    return Math.random() < 0.02 * durationFactor * environmentFactor;
+    return random() < 0.02 * durationFactor * environmentFactor;
 }
 
 /**
@@ -895,8 +896,8 @@ export function reproduceAsexual(parent, mutate = true) {
         }
 
         // Create child near parent (spread out for clutch)
-        const angle = (i / clutchSize) * Math.PI * 2 + Math.random() * 0.5;
-        const dist = 15 + Math.random() * 15;
+        const angle = (i / clutchSize) * Math.PI * 2 + random() * 0.5;
+        const dist = 15 + random() * 15;
         const childPosition = {
             x: parent.position.x + Math.cos(angle) * dist,
             y: parent.position.y + Math.sin(angle) * dist
@@ -969,8 +970,8 @@ export function reproduceSexual(parentA, parentB, mutate = true) {
         }
 
         // Create child between parents (spread out for clutch)
-        const angle = (i / clutchSize) * Math.PI * 2 + Math.random() * 0.5;
-        const dist = 10 + Math.random() * 10;
+        const angle = (i / clutchSize) * Math.PI * 2 + random() * 0.5;
+        const dist = 10 + random() * 10;
         const midX = (parentA.position.x + parentB.position.x) / 2;
         const midY = (parentA.position.y + parentB.position.y) / 2;
         const childPosition = {

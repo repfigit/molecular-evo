@@ -15,6 +15,7 @@ import { state, logEvent } from '../state.js';
 import { vec, distance, normalize, scale, add } from '../utils/math.js';
 import { isSameSpecies, geneticDistance } from '../core/genome.js';
 import { calculateRelatedness, shouldActAltruistically } from '../core/agent.js';
+import { random } from '../utils/rng.js';
 
 // Track cooperation history between agent pairs for cheater detection
 // Key: "agentId1_agentId2" (sorted), Value: { given: {id: amount}, received: {id: amount} }
@@ -22,6 +23,14 @@ const cooperationHistory = new Map();
 
 // Track punishment history - who has been punished recently
 const punishmentHistory = new Map();  // agent.id -> { last_punished: tick, punishment_count: n }
+
+/**
+ * Reset cooperation module state for deterministic resets
+ */
+export function resetCooperation() {
+    cooperationHistory.clear();
+    punishmentHistory.clear();
+}
 
 // Cheater threshold - if received/given ratio exceeds this, considered a cheater
 const CHEATER_THRESHOLD = 2.0;  // Taking 2x more than giving = cheater
@@ -150,7 +159,7 @@ function attemptPunishment(punisher, cheater, dt) {
     if (cheatSeverity < 0.3) return false;  // Minor cheating, not worth punishing
 
     const punishProb = punishmentWillingness * cheatSeverity * dt * 0.1;
-    if (Math.random() > punishProb) return false;
+    if (random() > punishProb) return false;
 
     // Check if punisher can afford it
     if (punisher.energy < PUNISHMENT_COST * 2) return false;  // Don't punish if too weak
@@ -313,7 +322,7 @@ function processCooperationOpportunity(agent, other, dt) {
 
     // Calculate cooperation probability
     const probability = calculateCooperationProbability(agent, other);
-    if (Math.random() > probability * dt) return;
+    if (random() > probability * dt) return;
 
     // Form cooperative link
     formCooperativeLink(agent, other);
@@ -334,20 +343,20 @@ function canRecognizeAsKin(agent, other) {
     if (relatedness >= 0.5) {
         // Close relatives (r >= 0.5, e.g., parent-child, full siblings)
         // Almost always recognized if kin recognition trait is high
-        return Math.random() < recognitionProbability * 2;  // Boost for close kin
+        return random() < recognitionProbability * 2;  // Boost for close kin
     } else if (relatedness >= 0.25) {
         // Half-siblings, grandparent-grandchild (r = 0.25)
-        return Math.random() < recognitionProbability * 1.5;
+        return random() < recognitionProbability * 1.5;
     } else if (relatedness >= 0.125) {
         // First cousins (r = 0.125)
-        return Math.random() < recognitionProbability;
+        return random() < recognitionProbability;
     }
 
     // Fallback to species/genetic distance for unrelated or untracked lineage
     if (isSameSpecies(agent.genome, other.genome)) {
         // Same species but no tracked lineage - use species marker as proxy
         // This gives a low relatedness estimate for species-mates
-        return Math.random() < agent.genome.social.kin_recognition * 0.1;
+        return random() < agent.genome.social.kin_recognition * 0.1;
     }
 
     // Check genetic distance as last resort (phenotypic matching)
@@ -355,7 +364,7 @@ function canRecognizeAsKin(agent, other) {
     const threshold = CONFIG.KIN_RECOGNITION_THRESHOLD / 100;
 
     if (genDist < threshold) {
-        return Math.random() < agent.genome.social.kin_recognition * (1 - genDist / threshold) * 0.2;
+        return random() < agent.genome.social.kin_recognition * (1 - genDist / threshold) * 0.2;
     }
 
     return false;

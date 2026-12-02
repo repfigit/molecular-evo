@@ -26,9 +26,10 @@ export const VISUALIZATION_MODES = {
     COMBINED: 'combined'
 };
 
-let activeVisualizations = new Set([VISUALIZATION_MODES.COMBINED]);
-let showStatistics = true;
-let statisticsPosition = { x: 10, y: 10 };
+// Clean microscope canvas by default: overlays and HUD are opt-in via UI/hotkeys
+let activeVisualizations = new Set();
+let showStatistics = false;
+let statisticsPosition = { x: 16, y: 64 };
 
 /**
  * Initialize evolutionary visualization system
@@ -49,22 +50,18 @@ export function initializeEvolutionaryVisualizations() {
 export function toggleVisualization(mode) {
     if (activeVisualizations.has(mode)) {
         activeVisualizations.delete(mode);
-
-        // If removing a mode from combined, switch to individual
-        if (mode !== VISUALIZATION_MODES.COMBINED && activeVisualizations.size === 0) {
-            activeVisualizations.add(mode);
-        }
     } else {
         activeVisualizations.add(mode);
     }
 
-    // If combined is activated, ensure others are deactivated appropriately
+    // If combined is activated, show all overlays cleanly
     if (mode === VISUALIZATION_MODES.COMBINED) {
         if (activeVisualizations.has(VISUALIZATION_MODES.COMBINED)) {
-            // Combined = show all
             activeVisualizations.clear();
             activeVisualizations.add(VISUALIZATION_MODES.COMBINED);
         }
+    } else if (activeVisualizations.has(VISUALIZATION_MODES.COMBINED)) {
+        activeVisualizations.delete(VISUALIZATION_MODES.COMBINED);
     }
 
     return {
@@ -87,14 +84,14 @@ export function setVisualizations(modes) {
 }
 
 /**
- * Main render function for evolutionary visualizations
+ * Main world-space render function for evolutionary visualizations.
+ * Call inside camera transform; screen-space HUD is rendered via renderEvolutionaryHUD().
  */
 export function renderEvolutionaryVisualizations(ctx) {
-    const shouldRender = activeVisualizations.size > 0;
-    if (!shouldRender) return;
+    if (activeVisualizations.size === 0) return;
 
     // Render based on active modes
-    if (activeVisualizations.has(VISUALIZATION_MODES.COMBINED) || activeVisualizations.size === 0) {
+    if (activeVisualizations.has(VISUALIZATION_MODES.COMBINED)) {
         renderCombinedVisualizations(ctx);
     } else {
         if (activeVisualizations.has(VISUALIZATION_MODES.METAPOPULATION)) {
@@ -113,8 +110,12 @@ export function renderEvolutionaryVisualizations(ctx) {
             EvolutionaryRenderer.renderSexualConflict(ctx);
         }
     }
+}
 
-    // Render statistics if enabled
+/**
+ * Render screen-space evolutionary statistics HUD (call outside camera transform).
+ */
+export function renderEvolutionaryHUD(ctx) {
     if (showStatistics) {
         renderStatistics(ctx);
     }
@@ -395,7 +396,7 @@ export function resetEvolutionaryVisualizations() {
     EvolutionaryRenderer.resetEvolutionaryMechanismsRenderer();
 
     activeVisualizations.clear();
-    activeVisualizations.add(VISUALIZATION_MODES.COMBINED);
+    showStatistics = false;
 
     return { status: 'Visualizations reset' };
 }

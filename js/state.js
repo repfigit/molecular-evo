@@ -26,6 +26,7 @@ export const deadAgentIds = new Set();
  */
 export const state = {
     // === SIMULATION STATUS ===
+    seed: CONFIG.DEFAULT_SEED,
     running: false,
     paused: true,
     speed: 1.0,
@@ -86,6 +87,7 @@ export const state = {
         viralLoad: 0,
         dnaFragmentCount: 0,
         totalResources: 0,
+        resourceFillRatio: 0,
         foodCount: 0,
         corpseCount: 0
     },
@@ -122,6 +124,8 @@ export const state = {
         aliveCount: 0,          // Count of alive agents
         popDensity: 0,          // Population density ratio
         densityEffects: null,   // Cached density effects object
+        speciesCounts: null,    // Cached Map<species_marker, count>
+        speciesCountsTick: -1,
         lastTick: -1            // Tick when cache was last updated
     }
 };
@@ -181,6 +185,7 @@ export function resetState() {
         viralLoad: 0,
         dnaFragmentCount: 0,
         totalResources: 0,
+        resourceFillRatio: 0,
         foodCount: 0,
         corpseCount: 0
     };
@@ -211,6 +216,8 @@ export function resetState() {
         aliveCount: 0,
         popDensity: 0,
         densityEffects: null,
+        speciesCounts: null,
+        speciesCountsTick: -1,
         lastTick: -1
     };
 
@@ -227,7 +234,7 @@ export function resetState() {
  * Update statistics from current state
  */
 export function updateStats() {
-    const agents = state.agents;
+    const agents = state.agents.filter(a => a.alive);
 
     state.stats.totalAgents = agents.length;
 
@@ -264,8 +271,26 @@ export function updateStats() {
     state.stats.foodCount = state.foodParticles.length;
     state.stats.corpseCount = state.corpses.length;
 
-    // Total resources (calculated by environment system)
-    // state.stats.totalResources updated externally
+    // Total resources from environment grid
+    if (state.environment && state.environment.resources) {
+        let total = 0;
+        let cells = 0;
+        const rows = state.environment.resources;
+        for (let y = 0; y < rows.length; y++) {
+            const row = rows[y];
+            for (let x = 0; x < row.length; x++) {
+                const cell = row[x];
+                total += (cell.chemical_A || 0) + (cell.chemical_B || 0) + (cell.light || 0) + (cell.organic_matter || 0);
+                cells++;
+            }
+        }
+        state.stats.totalResources = total;
+        const maxPossible = cells * 4 * (CONFIG.RESOURCE_MAX || 1.0);
+        state.stats.resourceFillRatio = maxPossible > 0 ? Math.min(1, total / maxPossible) : 0;
+    } else {
+        state.stats.totalResources = 0;
+        state.stats.resourceFillRatio = 0;
+    }
 }
 
 /**
@@ -683,8 +708,8 @@ export function ageVisualEvents() {
  * Update the frame cache with alive agents - call ONCE at start of update()
  * This eliminates 8+ redundant filter operations per frame
  */
-export function updateFrameCache() {
-    if (state.frameCache.lastTick === state.tick) {
+export function updateFrameCache(force = false) {
+    if (!force && state.frameCache.lastTick === state.tick) {
         return; // Already updated this tick
     }
 
@@ -695,6 +720,8 @@ export function updateFrameCache() {
     state.frameCache.aliveCount = aliveCount;
     state.frameCache.popDensity = aliveCount / CONFIG.TARGET_POPULATION;
     state.frameCache.densityEffects = null; // Will be calculated on demand
+    state.frameCache.speciesCounts = null;
+    state.frameCache.speciesCountsTick = -1;
     state.frameCache.lastTick = state.tick;
 }
 

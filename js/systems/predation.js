@@ -14,6 +14,7 @@ import { isSameSpecies } from '../core/genome.js';
 import { killAgent, rememberDanger, recordExperience } from '../core/agent.js';
 import { createCorpse } from './corpse.js';
 import { distance, normalize, scale, subtract } from '../utils/math.js';
+import { random } from '../utils/rng.js';
 
 /**
  * Check if predator can attempt to hunt prey
@@ -115,7 +116,7 @@ function attemptPredation(predator, prey) {
 
     // Calculate success
     const successRate = calculatePredationSuccess(predator, prey);
-    const success = Math.random() < successRate;
+    const success = random() < successRate;
 
     if (success) {
         // Kill prey and consume
@@ -236,6 +237,14 @@ let lastAbundanceUpdate = 0;
 const ABUNDANCE_UPDATE_INTERVAL = 50;  // Update every 50 ticks
 
 /**
+ * Reset predation module state for deterministic resets
+ */
+export function resetPredation() {
+    preyTypeAbundance.clear();
+    lastAbundanceUpdate = 0;
+}
+
+/**
  * Update prey type abundance tracking
  */
 function updatePreyAbundance(agents) {
@@ -303,7 +312,7 @@ function selectPreyFrequencyDependent(nearby, predator) {
     const totalScore = scoredPrey.reduce((sum, p) => sum + p.score, 0);
     if (totalScore <= 0) return nearby[0];  // Fallback
 
-    let roll = Math.random() * totalScore;
+    let roll = random() * totalScore;
     for (const { prey, score } of scoredPrey) {
         roll -= score;
         if (roll <= 0) return prey;
@@ -379,17 +388,17 @@ export function processPredation(agents, spatialHash, dt) {
                         !isSameSpecies(predator.genome, p.genome)
                     );
                     if (otherSpecies.length > 0) {
-                        targetPrey = otherSpecies[Math.floor(Math.random() * otherSpecies.length)];
+                        targetPrey = otherSpecies[Math.floor(random() * otherSpecies.length)];
                     }
                     break;
                 case 'any':
                 default:
                     // Random selection with preference for weaker targets
                     nearby.sort((a, b) => a.energy - b.energy);
-                    if (Math.random() < 0.7) {
+                    if (random() < 0.7) {
                         targetPrey = nearby[0];
                     } else {
-                        targetPrey = nearby[Math.floor(Math.random() * nearby.length)];
+                        targetPrey = nearby[Math.floor(random() * nearby.length)];
                     }
                     break;
             }

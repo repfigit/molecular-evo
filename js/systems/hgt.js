@@ -12,6 +12,7 @@ import { state, logEvent, addHGTEvent } from '../state.js';
 import { vec, distance, generateUUID } from '../utils/math.js';
 import { createPlasmid, clonePlasmid, mutatePlasmid, canAcceptPlasmid, PLASMID_TYPES } from '../core/plasmid.js';
 import { isSameSpecies } from '../core/genome.js';
+import { random } from '../utils/rng.js';
 
 /**
  * Process all HGT events
@@ -121,7 +122,7 @@ function tryConjugation(donor, recipient, dt) {
         probability *= (1 + CONFIG.COOPERATIVE_HGT_BONUS);
     }
 
-    if (Math.random() > probability) return;
+    if (random() > probability) return;
 
     // Select plasmid to transfer
     const plasmid = selectPlasmidForTransfer(donor);
@@ -134,7 +135,7 @@ function tryConjugation(donor, recipient, dt) {
     const transferredPlasmid = clonePlasmid(plasmid);
 
     // Possible mutation during transfer
-    if (Math.random() < CONFIG.POINT_MUTATION_RATE) {
+    if (random() < CONFIG.POINT_MUTATION_RATE) {
         mutatePlasmid(transferredPlasmid);
     }
 
@@ -171,12 +172,12 @@ function selectPlasmidForTransfer(donor) {
 
     // Prefer conjugative plasmids
     const conjugative = plasmids.filter(p => p.type === PLASMID_TYPES.CONJUGATIVE);
-    if (conjugative.length > 0 && Math.random() < 0.7) {
-        return conjugative[Math.floor(Math.random() * conjugative.length)];
+    if (conjugative.length > 0 && random() < 0.7) {
+        return conjugative[Math.floor(random() * conjugative.length)];
     }
 
     // Otherwise random
-    return plasmids[Math.floor(Math.random() * plasmids.length)];
+    return plasmids[Math.floor(random() * plasmids.length)];
 }
 
 /**
@@ -207,7 +208,7 @@ function processTransformation(agents, dt) {
 function tryTransformation(agent, fragment, dt) {
     // Probability based on recipient openness
     const probability = (agent.genome.hgt.recipient_openness || 0.5) * CONFIG.TRANSFORMATION_RATE * dt;
-    if (Math.random() > probability) return;
+    if (random() > probability) return;
 
     // Check fragment type
     if (fragment.type === 'plasmid' && fragment.plasmid) {
@@ -288,8 +289,8 @@ function updateDNAFragments(dt) {
         fragment.age += dt;
 
         // Diffusion
-        fragment.position.x += (Math.random() - 0.5) * 2;
-        fragment.position.y += (Math.random() - 0.5) * 2;
+        fragment.position.x += (random() - 0.5) * 2;
+        fragment.position.y += (random() - 0.5) * 2;
 
         // Keep in bounds
         fragment.position.x = Math.max(0, Math.min(CONFIG.WORLD_WIDTH, fragment.position.x));
@@ -311,8 +312,8 @@ export function releaseDNAFragments(agent) {
                 type: 'plasmid',
                 plasmid: clonePlasmid(plasmid),
                 position: vec(
-                    agent.position.x + (Math.random() - 0.5) * 20,
-                    agent.position.y + (Math.random() - 0.5) * 20
+                    agent.position.x + (random() - 0.5) * 20,
+                    agent.position.y + (random() - 0.5) * 20
                 ),
                 integrity: 1.0,
                 age: 0,
@@ -328,13 +329,13 @@ export function releaseDNAFragments(agent) {
         state.dnaFragments.push({
             id: generateUUID(),
             type: 'gene',
-            trait: traits[Math.floor(Math.random() * traits.length)],
-            value: Math.random(),
+            trait: traits[Math.floor(random() * traits.length)],
+            value: random(),
             position: vec(
-                agent.position.x + (Math.random() - 0.5) * 30,
-                agent.position.y + (Math.random() - 0.5) * 30
+                agent.position.x + (random() - 0.5) * 30,
+                agent.position.y + (random() - 0.5) * 30
             ),
-            integrity: 0.8 + Math.random() * 0.2,
+            integrity: 0.8 + random() * 0.2,
             age: 0,
             source: agent.id
         });
@@ -363,7 +364,7 @@ function processPlasmidLoss(agents, dt) {
                 lossChance *= 2;
             }
 
-            return Math.random() > lossChance;
+            return random() > lossChance;
         });
     }
 }

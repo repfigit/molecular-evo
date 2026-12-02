@@ -7,6 +7,7 @@
 
 import { generateUUID } from '../utils/math.js';
 import { CONFIG } from '../config.js';
+import { random } from '../utils/rng.js';
 
 /**
  * Plasmid types and their effects
@@ -44,7 +45,7 @@ export function createPlasmid(options = {}) {
  */
 function randomPlasmidType() {
     const types = Object.values(PLASMID_TYPES);
-    return types[Math.floor(Math.random() * types.length)];
+    return types[Math.floor(random() * types.length)];
 }
 
 /**
@@ -57,12 +58,12 @@ function generatePlasmidGenes(type) {
         case PLASMID_TYPES.METABOLIC:
             genes.push({
                 name: 'efficiency_boost',
-                value: 0.1 + Math.random() * 0.2
+                value: 0.1 + random() * 0.2
             });
-            if (Math.random() < 0.3) {
+            if (random() < 0.3) {
                 genes.push({
                     name: 'secondary_metabolism',
-                    value: ['chemotroph', 'phototroph', 'heterotroph'][Math.floor(Math.random() * 3)]
+                    value: ['chemotroph', 'phototroph', 'heterotroph'][Math.floor(random() * 3)]
                 });
             }
             break;
@@ -70,18 +71,18 @@ function generatePlasmidGenes(type) {
         case PLASMID_TYPES.RESISTANCE:
             genes.push({
                 name: 'viral_resistance',
-                value: 0.2 + Math.random() * 0.3
+                value: 0.2 + random() * 0.3
             });
             genes.push({
                 name: 'toxin_resistance',
-                value: 0.1 + Math.random() * 0.2
+                value: 0.1 + random() * 0.2
             });
             break;
 
         case PLASMID_TYPES.CONJUGATIVE:
             genes.push({
                 name: 'transfer_ability',
-                value: 0.3 + Math.random() * 0.4
+                value: 0.3 + random() * 0.4
             });
             genes.push({
                 name: 'pilus_formation',
@@ -92,44 +93,44 @@ function generatePlasmidGenes(type) {
         case PLASMID_TYPES.MOTOR:
             genes.push({
                 name: 'motor_efficiency',
-                value: 0.1 + Math.random() * 0.2
+                value: 0.1 + random() * 0.2
             });
             genes.push({
                 name: 'speed_boost',
-                value: 0.05 + Math.random() * 0.15
+                value: 0.05 + random() * 0.15
             });
             break;
 
         case PLASMID_TYPES.SENSOR:
             genes.push({
                 name: 'sensor_range',
-                value: 0.2 + Math.random() * 0.3
+                value: 0.2 + random() * 0.3
             });
             genes.push({
                 name: 'sensor_type',
-                value: ['chemical', 'thermal', 'kin', 'viral'][Math.floor(Math.random() * 4)]
+                value: ['chemical', 'thermal', 'kin', 'viral'][Math.floor(random() * 4)]
             });
             break;
 
         case PLASMID_TYPES.SOCIAL:
             genes.push({
                 name: 'cooperation_modifier',
-                value: -0.2 + Math.random() * 0.4
+                value: -0.2 + random() * 0.4
             });
             genes.push({
                 name: 'aggression_modifier',
-                value: -0.2 + Math.random() * 0.4
+                value: -0.2 + random() * 0.4
             });
             break;
 
         case PLASMID_TYPES.CRISPR:
             genes.push({
                 name: 'crispr_efficiency',
-                value: 0.3 + Math.random() * 0.4
+                value: 0.3 + random() * 0.4
             });
             genes.push({
                 name: 'memory_capacity',
-                value: Math.floor(3 + Math.random() * 5)
+                value: Math.floor(3 + random() * 5)
             });
             break;
     }
@@ -175,9 +176,9 @@ export function clonePlasmid(plasmid) {
  */
 export function mutatePlasmid(plasmid) {
     for (const gene of plasmid.genes) {
-        if (Math.random() < CONFIG.POINT_MUTATION_RATE) {
+        if (random() < CONFIG.POINT_MUTATION_RATE) {
             if (typeof gene.value === 'number') {
-                gene.value += (Math.random() - 0.5) * 0.1;
+                gene.value += (random() - 0.5) * 0.1;
                 gene.value = Math.max(0, Math.min(1, gene.value));
             }
         }
@@ -246,10 +247,10 @@ export function canAcceptPlasmid(agent, plasmid) {
 
     // Check for duplicate type (some exclusion)
     const hasType = agent.genome.hgt?.plasmids?.some(p => p.type === plasmid.type);
-    if (hasType && Math.random() > 0.3) return false;
+    if (hasType && random() > 0.3) return false;
 
     // Check compatibility
-    if (agent.genome.hgt.transfer_resistance > Math.random()) return false;
+    if (agent.genome.hgt.transfer_resistance > random()) return false;
 
     return true;
 }

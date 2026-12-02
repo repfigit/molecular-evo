@@ -26,6 +26,13 @@ export function initPhysics() {
 }
 
 /**
+ * Reset physics module state for deterministic resets
+ */
+export function resetPhysics() {
+    collisionHash = null;
+}
+
+/**
  * Main physics update - processes all agents
  */
 export function updatePhysics(agents, dt) {
@@ -257,24 +264,33 @@ function getAgentCollisionRadius(agent) {
  * Integrate forces to update velocities and positions
  */
 function integrate(agent, dt) {
+    const maxSpeed = CONFIG.PHYSICS_MAX_SPEED || 10;
+
     for (const node of agent.body.nodes) {
+        // Guard against non-finite or near-zero mass/forces
+        const safeMass = (Number.isFinite(node.mass) && node.mass > 0.05) ? node.mass : 1.0;
+        const fx = Number.isFinite(node.force.x) ? node.force.x : 0;
+        const fy = Number.isFinite(node.force.y) ? node.force.y : 0;
+
         // Calculate acceleration (F = ma, so a = F/m)
-        const ax = node.force.x / node.mass;
-        const ay = node.force.y / node.mass;
+        const ax = fx / safeMass;
+        const ay = fy / safeMass;
 
         // Update velocity (semi-implicit Euler)
-        node.velocity.x += ax * dt;
-        node.velocity.y += ay * dt;
+        const vx0 = Number.isFinite(node.velocity.x) ? node.velocity.x : 0;
+        const vy0 = Number.isFinite(node.velocity.y) ? node.velocity.y : 0;
+        node.velocity.x = vx0 + ax * dt;
+        node.velocity.y = vy0 + ay * dt;
 
         // Apply movement bonus from cooperation/symbiosis
-        const movementMultiplier = agent.movement_bonus;
+        const movementMultiplier = Number.isFinite(agent.movement_bonus) ? agent.movement_bonus : 1;
         node.velocity.x *= movementMultiplier > 1 ? 1 + (movementMultiplier - 1) * 0.01 : 1;
         node.velocity.y *= movementMultiplier > 1 ? 1 + (movementMultiplier - 1) * 0.01 : 1;
 
         // Clamp velocity to max speed
         const speed = Math.sqrt(node.velocity.x ** 2 + node.velocity.y ** 2);
-        if (speed > CONFIG.MAX_SPEED) {
-            const factor = CONFIG.MAX_SPEED / speed;
+        if (speed > maxSpeed) {
+            const factor = maxSpeed / speed;
             node.velocity.x *= factor;
             node.velocity.y *= factor;
         }

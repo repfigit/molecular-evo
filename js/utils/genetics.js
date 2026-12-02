@@ -7,6 +7,7 @@
 
 import { CONFIG } from '../config.js';
 import { generateUUID } from './math.js';
+import { random } from './rng.js';
 
 /**
  * Gene types that can be generated
@@ -33,8 +34,8 @@ export function generateNovelGene(context = {}) {
         type,
         origin: context.origin || 'spontaneous',
         generation: 0,
-        sequence: generateRandomSequence(20 + Math.floor(Math.random() * 30)),
-        expression_level: 0.3 + Math.random() * 0.7,
+        sequence: generateRandomSequence(20 + Math.floor(random() * 30)),
+        expression_level: 0.3 + random() * 0.7,
         effects: generateGeneEffects(type),
         fitness_impact: 0, // Calculated later
         age: 0
@@ -51,7 +52,7 @@ export function generateNovelGene(context = {}) {
  */
 function randomGeneType() {
     const types = Object.values(GENE_TYPES);
-    return types[Math.floor(Math.random() * types.length)];
+    return types[Math.floor(random() * types.length)];
 }
 
 /**
@@ -61,7 +62,7 @@ function generateRandomSequence(length) {
     const bases = ['A', 'T', 'G', 'C'];
     let sequence = '';
     for (let i = 0; i < length; i++) {
-        sequence += bases[Math.floor(Math.random() * 4)];
+        sequence += bases[Math.floor(random() * 4)];
     }
     return sequence;
 }
@@ -76,12 +77,12 @@ function generateGeneEffects(type) {
         case GENE_TYPES.STRUCTURAL:
             effects.push({
                 target: 'node_mass',
-                modifier: (Math.random() - 0.5) * 0.4
+                modifier: (random() - 0.5) * 0.4
             });
-            if (Math.random() < 0.3) {
+            if (random() < 0.3) {
                 effects.push({
                     target: 'link_stiffness',
-                    modifier: (Math.random() - 0.5) * 0.3
+                    modifier: (random() - 0.5) * 0.3
                 });
             }
             break;
@@ -89,12 +90,12 @@ function generateGeneEffects(type) {
         case GENE_TYPES.METABOLIC:
             effects.push({
                 target: 'metabolism_efficiency',
-                modifier: (Math.random() - 0.3) * 0.3
+                modifier: (random() - 0.3) * 0.3
             });
-            if (Math.random() < 0.4) {
+            if (random() < 0.4) {
                 effects.push({
                     target: 'energy_storage',
-                    modifier: (Math.random() - 0.5) * 0.2
+                    modifier: (random() - 0.5) * 0.2
                 });
             }
             break;
@@ -102,23 +103,23 @@ function generateGeneEffects(type) {
         case GENE_TYPES.REGULATORY:
             effects.push({
                 target: 'gene_expression',
-                modifier: (Math.random() - 0.5) * 0.5
+                modifier: (random() - 0.5) * 0.5
             });
             effects.push({
                 target: 'mutation_rate',
-                modifier: (Math.random() - 0.5) * 0.1
+                modifier: (random() - 0.5) * 0.1
             });
             break;
 
         case GENE_TYPES.MOTOR:
             effects.push({
                 target: 'motor_speed',
-                modifier: (Math.random() - 0.3) * 0.4
+                modifier: (random() - 0.3) * 0.4
             });
-            if (Math.random() < 0.3) {
+            if (random() < 0.3) {
                 effects.push({
                     target: 'motor_efficiency',
-                    modifier: (Math.random() - 0.5) * 0.2
+                    modifier: (random() - 0.5) * 0.2
                 });
             }
             break;
@@ -126,12 +127,12 @@ function generateGeneEffects(type) {
         case GENE_TYPES.SENSORY:
             effects.push({
                 target: 'sensor_range',
-                modifier: (Math.random() - 0.3) * 0.4
+                modifier: (random() - 0.3) * 0.4
             });
-            if (Math.random() < 0.4) {
+            if (random() < 0.4) {
                 effects.push({
                     target: 'sensor_sensitivity',
-                    modifier: (Math.random() - 0.5) * 0.3
+                    modifier: (random() - 0.5) * 0.3
                 });
             }
             break;
@@ -139,23 +140,23 @@ function generateGeneEffects(type) {
         case GENE_TYPES.SOCIAL:
             effects.push({
                 target: 'cooperation',
-                modifier: (Math.random() - 0.5) * 0.4
+                modifier: (random() - 0.5) * 0.4
             });
             effects.push({
                 target: 'aggression',
-                modifier: (Math.random() - 0.5) * 0.3
+                modifier: (random() - 0.5) * 0.3
             });
             break;
 
         case GENE_TYPES.IMMUNITY:
             effects.push({
                 target: 'crispr_efficiency',
-                modifier: (Math.random() - 0.2) * 0.3
+                modifier: (random() - 0.2) * 0.3
             });
-            if (Math.random() < 0.3) {
+            if (random() < 0.3) {
                 effects.push({
                     target: 'viral_resistance',
-                    modifier: (Math.random() - 0.3) * 0.4
+                    modifier: (random() - 0.3) * 0.4
                 });
             }
             break;
@@ -167,12 +168,12 @@ function generateGeneEffects(type) {
                 'cooperation', 'crispr_efficiency', 'reproduction_rate',
                 'lifespan', 'size', 'speed'
             ];
-            const numEffects = 1 + Math.floor(Math.random() * 3);
+            const numEffects = 1 + Math.floor(random() * 3);
             for (let i = 0; i < numEffects; i++) {
-                const target = possibleTargets[Math.floor(Math.random() * possibleTargets.length)];
+                const target = possibleTargets[Math.floor(random() * possibleTargets.length)];
                 effects.push({
                     target,
-                    modifier: (Math.random() - 0.5) * 0.6 // Higher variance
+                    modifier: (random() - 0.5) * 0.6 // Higher variance
                 });
             }
             break;
@@ -295,24 +296,24 @@ export function mutateGene(gene) {
     mutatedGene.generation++;
 
     // Mutate expression level
-    if (Math.random() < 0.3) {
-        mutatedGene.expression_level += (Math.random() - 0.5) * 0.2;
+    if (random() < 0.3) {
+        mutatedGene.expression_level += (random() - 0.5) * 0.2;
         mutatedGene.expression_level = Math.max(0.1, Math.min(1, mutatedGene.expression_level));
     }
 
     // Mutate effects
     for (const effect of mutatedGene.effects) {
-        if (Math.random() < 0.2) {
-            effect.modifier += (Math.random() - 0.5) * 0.1;
+        if (random() < 0.2) {
+            effect.modifier += (random() - 0.5) * 0.1;
         }
     }
 
     // Point mutation in sequence
-    if (Math.random() < 0.1) {
-        const pos = Math.floor(Math.random() * mutatedGene.sequence.length);
+    if (random() < 0.1) {
+        const pos = Math.floor(random() * mutatedGene.sequence.length);
         const bases = ['A', 'T', 'G', 'C'];
         mutatedGene.sequence = mutatedGene.sequence.substring(0, pos) +
-            bases[Math.floor(Math.random() * 4)] +
+            bases[Math.floor(random() * 4)] +
             mutatedGene.sequence.substring(pos + 1);
     }
 
@@ -337,11 +338,11 @@ export function generateViralInsertionGene(virusGenome) {
         modifier: -0.1 // Slight vulnerability to related viruses
     });
 
-    if (Math.random() < CONFIG.NOVEL_GENE_RATE) {
+    if (random() < CONFIG.NOVEL_GENE_RATE) {
         // Chance of beneficial novel function
         gene.effects.push({
-            target: ['metabolism_efficiency', 'motor_speed', 'sensor_range'][Math.floor(Math.random() * 3)],
-            modifier: Math.random() * 0.3
+            target: ['metabolism_efficiency', 'motor_speed', 'sensor_range'][Math.floor(random() * 3)],
+            modifier: random() * 0.3
         });
     }
 

@@ -10,9 +10,28 @@ import { CONFIG } from '../config.js';
 import { state } from '../state.js';
 import { generateUUID, vec, distance } from '../utils/math.js';
 import { rememberFood, recordExperience } from '../core/agent.js';
+import { random } from '../utils/rng.js';
 
 // Resource hotspots - areas where food is more likely to spawn
 let resourceHotspots = [];
+
+/**
+ * Reset food module state for deterministic resets
+ */
+export function resetFood() {
+    resourceHotspots = [];
+}
+
+/**
+ * Export / restore resource hotspots for lossless save/load
+ */
+export function getHotspots() {
+    return resourceHotspots.map(h => ({ ...h }));
+}
+
+export function setHotspots(hotspots) {
+    resourceHotspots = Array.isArray(hotspots) ? hotspots.map(h => ({ ...h })) : [];
+}
 const HOTSPOT_COUNT = 5;
 const HOTSPOT_RADIUS = 150;
 const HOTSPOT_SHIFT_RATE = 0.001;  // How often hotspots move
@@ -25,9 +44,9 @@ export function initHotspots() {
     resourceHotspots = [];
     for (let i = 0; i < HOTSPOT_COUNT; i++) {
         resourceHotspots.push({
-            x: Math.random() * CONFIG.WORLD_WIDTH,
-            y: Math.random() * CONFIG.WORLD_HEIGHT,
-            strength: 0.5 + Math.random() * 0.5  // Variable productivity
+            x: random() * CONFIG.WORLD_WIDTH,
+            y: random() * CONFIG.WORLD_HEIGHT,
+            strength: 0.5 + random() * 0.5  // Variable productivity
         });
     }
 }
@@ -38,17 +57,17 @@ export function initHotspots() {
 function updateHotspots() {
     for (const hotspot of resourceHotspots) {
         // Random walk
-        if (Math.random() < HOTSPOT_SHIFT_RATE) {
-            hotspot.x += (Math.random() - 0.5) * 50;
-            hotspot.y += (Math.random() - 0.5) * 50;
+        if (random() < HOTSPOT_SHIFT_RATE) {
+            hotspot.x += (random() - 0.5) * 50;
+            hotspot.y += (random() - 0.5) * 50;
 
             // Keep in bounds
             hotspot.x = Math.max(50, Math.min(CONFIG.WORLD_WIDTH - 50, hotspot.x));
             hotspot.y = Math.max(50, Math.min(CONFIG.WORLD_HEIGHT - 50, hotspot.y));
 
             // Occasionally change strength (boom/bust cycles)
-            if (Math.random() < 0.1) {
-                hotspot.strength = 0.3 + Math.random() * 0.7;
+            if (random() < 0.1) {
+                hotspot.strength = 0.3 + random() * 0.7;
             }
         }
     }
@@ -71,13 +90,13 @@ export function createFood(x, y) {
  */
 function getSpawnPosition() {
     // Decide spawn method
-    const roll = Math.random();
+    const roll = random();
 
     if (roll < CLUSTER_PROBABILITY && state.foodParticles.length > 0) {
         // Spawn near existing food (autocorrelated/clumped distribution)
-        const nearFood = state.foodParticles[Math.floor(Math.random() * state.foodParticles.length)];
-        const angle = Math.random() * Math.PI * 2;
-        const dist = Math.random() * 30 + 10;  // 10-40 units away
+        const nearFood = state.foodParticles[Math.floor(random() * state.foodParticles.length)];
+        const angle = random() * Math.PI * 2;
+        const dist = random() * 30 + 10;  // 10-40 units away
         return {
             x: Math.max(5, Math.min(CONFIG.WORLD_WIDTH - 5, nearFood.position.x + Math.cos(angle) * dist)),
             y: Math.max(5, Math.min(CONFIG.WORLD_HEIGHT - 5, nearFood.position.y + Math.sin(angle) * dist))
@@ -85,7 +104,7 @@ function getSpawnPosition() {
     } else if (roll < CLUSTER_PROBABILITY + 0.2 && resourceHotspots.length > 0) {
         // Spawn near a hotspot (weighted by strength)
         const totalStrength = resourceHotspots.reduce((sum, h) => sum + h.strength, 0);
-        let pick = Math.random() * totalStrength;
+        let pick = random() * totalStrength;
         let hotspot = resourceHotspots[0];
         for (const h of resourceHotspots) {
             pick -= h.strength;
@@ -94,8 +113,8 @@ function getSpawnPosition() {
                 break;
             }
         }
-        const angle = Math.random() * Math.PI * 2;
-        const dist = Math.random() * HOTSPOT_RADIUS;
+        const angle = random() * Math.PI * 2;
+        const dist = random() * HOTSPOT_RADIUS;
         return {
             x: Math.max(5, Math.min(CONFIG.WORLD_WIDTH - 5, hotspot.x + Math.cos(angle) * dist)),
             y: Math.max(5, Math.min(CONFIG.WORLD_HEIGHT - 5, hotspot.y + Math.sin(angle) * dist))
@@ -103,8 +122,8 @@ function getSpawnPosition() {
     } else {
         // Random spawn (rare, creates new patches)
         return {
-            x: Math.random() * CONFIG.WORLD_WIDTH,
-            y: Math.random() * CONFIG.WORLD_HEIGHT
+            x: random() * CONFIG.WORLD_WIDTH,
+            y: random() * CONFIG.WORLD_HEIGHT
         };
     }
 }
@@ -122,7 +141,7 @@ export function spawnFood() {
     }
 
     // Random chance to spawn food
-    if (Math.random() < CONFIG.FOOD_SPAWN_RATE) {
+    if (random() < CONFIG.FOOD_SPAWN_RATE) {
         const pos = getSpawnPosition();
         const food = createFood(pos.x, pos.y);
         state.foodParticles.push(food);
@@ -200,8 +219,8 @@ export function initFood(count) {
     for (let i = 0; i < count; i++) {
         // First few foods are random to seed the getSpawnPosition algorithm
         if (i < 5) {
-            const x = Math.random() * CONFIG.WORLD_WIDTH;
-            const y = Math.random() * CONFIG.WORLD_HEIGHT;
+            const x = random() * CONFIG.WORLD_WIDTH;
+            const y = random() * CONFIG.WORLD_HEIGHT;
             state.foodParticles.push(createFood(x, y));
         } else {
             // Use patchy distribution for rest

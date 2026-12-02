@@ -14,6 +14,7 @@ import {
     randomChoice,
     clamp
 } from '../utils/math.js';
+import { random } from '../utils/rng.js';
 
 /**
  * Create a new genome with default/random values
@@ -1611,7 +1612,7 @@ export function generateRandomGenome(options = {}) {
 
     for (let i = 0; i < nodeCount; i++) {
         const angle = (i / nodeCount) * Math.PI * 2;
-        const r = radius * (0.7 + Math.random() * 0.6);
+        const r = radius * (0.7 + random() * 0.6);
 
         genome.nodes.push({
             id: i,
@@ -2031,7 +2032,7 @@ function processDuplicateDivergence(genome) {
         // Determine fate based on divergence and time
         if (motor.divergence > 0.5) {
             // Significant divergence - determine fate
-            const fateRoll = Math.random();
+            const fateRoll = random();
 
             if (fateRoll < 0.1) {
                 // Neofunctionalization - acquire new function
@@ -2067,7 +2068,7 @@ function processDuplicateDivergence(genome) {
         }
 
         if (sensor.divergence > 0.5) {
-            const fateRoll = Math.random();
+            const fateRoll = random();
 
             if (fateRoll < 0.15) {
                 sensor.fate = 'neofunctional';
@@ -3347,7 +3348,7 @@ export function calculateGRNExpression(agent, environment, populationDensity) {
     // Add some biological noise (stochastic gene expression)
     const noiseLevel = 1 - grn.noise_tolerance;
     for (const [id, expr] of moduleExpression.entries()) {
-        const noise = (Math.random() - 0.5) * noiseLevel * 0.2;
+        const noise = (random() - 0.5) * noiseLevel * 0.2;
         moduleExpression.set(id, clamp(expr + noise, 0.1, 2.0));
     }
 
@@ -3553,7 +3554,7 @@ export function checkGeneticAssimilation(parentGenome, childGenome) {
             (data.generations_expressed / 10) *
             avgExpression;
 
-        if (Math.random() < assimilationProb) {
+        if (random() < assimilationProb) {
             // ASSIMILATE: Make the plastic response genetic
             applyAssimilation(childGenome, traitName, avgExpression);
             assimilated.push(traitName);
@@ -3688,14 +3689,14 @@ export function inheritAllelicTrait(traitA, traitB) {
     }
 
     // Each parent contributes one allele randomly
-    const inheritedA = Math.random() < 0.5 ? traitA.allele_a : traitA.allele_b;
-    const inheritedB = Math.random() < 0.5 ? traitB.allele_a : traitB.allele_b;
+    const inheritedA = random() < 0.5 ? traitA.allele_a : traitA.allele_b;
+    const inheritedB = random() < 0.5 ? traitB.allele_a : traitB.allele_b;
 
     // Apply small mutation
-    const mutatedA = Math.random() < 0.05
+    const mutatedA = random() < 0.05
         ? clamp(inheritedA + randomRange(-0.1, 0.1), 0, 1)
         : inheritedA;
-    const mutatedB = Math.random() < 0.05
+    const mutatedB = random() < 0.05
         ? clamp(inheritedB + randomRange(-0.1, 0.1), 0, 1)
         : inheritedB;
 

@@ -221,9 +221,25 @@ molecular-evolution/
 
 ## Known Issues / Notes
 
-- Physics Web Worker created but not integrated (main thread handles physics)
-- Large populations (500+) may cause performance drops
-- Auto-save uses localStorage (limited storage)
+- Physics Web Worker created but not integrated (main thread handles physics; scheduled for Sprint 4)
+- Large populations (500+) may cause performance drops (hot-path optimization scheduled for Sprints 2 & 4)
+- Auto-save uses localStorage (now uses compact v2.0.0 packed environment format)
+
+---
+
+## 100x Upgrade Progress
+
+### Sprint 1 — Foundation Repair, Deterministic Kernel & Test Harness ✅
+- **Deterministic PRNG:** Added `js/utils/rng.js` (serializable Mulberry32) and routed all 324 `Math.random()` call sites across `js/` through seeded `random()`.
+- **Headless Engine:** Extracted DOM-free `SimulationEngine` (`js/engine/simEngine.js`) shared by browser `main.js` and Node tests/CLI, with clean module-level resets and mid-tick alive cache refresh after evolution steps.
+- **P0/P1 Bug Fixes:**
+  - Fixed 60×/sec Canvas `ctx.save()` leak and separated world-space overlays from screen-space HUD (clean microscope default).
+  - Fixed live Status Tab UI updates (`updateUI()` in render loop + populated `value-resources` / `gauge-resources`).
+  - Fixed `reset()` and `loadState()` killing `requestAnimationFrame` (`startLoop()` with single-loop guard).
+  - Fixed `competition.js` reading `genome.social.aggression` (`undefined` → `NaN` velocities) and switched push/flee forces to `applyImpulseToAgent`.
+  - Fixed duplicate `CONFIG.MAX_SPEED` (split into `PHYSICS_MAX_SPEED` and `SIM_MAX_SPEED`), duplicate `state.generation++`, O(N²) `calculateRarityBonus`, `+` speed hotkey cap, and added missing `toggle-predation` checkbox.
+- **Lossless Save/Load v2.0.0:** Upgraded `js/utils/history.js` to preserve food, hotspots, corpses, seasons/weather, zones/barriers, `RingBuffer`/`Map` agent state, exact body physics, and RNG state for bit-exact post-load continuation.
+- **Automated Verification:** Added zero-dependency `package.json`, `scripts/check-syntax.js`, `tests/*.test.js` (`node --test`), and headless Chrome CDP `scripts/browser-smoke.js`.
 
 ---
 

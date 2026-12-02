@@ -7,6 +7,7 @@
 
 import { generateUUID, vec } from '../utils/math.js';
 import { CONFIG } from '../config.js';
+import { random } from '../utils/rng.js';
 
 /**
  * Virus lifecycle stages
@@ -28,8 +29,8 @@ export function createVirus(options = {}) {
         id: generateUUID(),
         position: options.position ? vec(options.position.x, options.position.y) : vec(0, 0),
         velocity: vec(
-            (Math.random() - 0.5) * CONFIG.VIRUS_DIFFUSION_RATE,
-            (Math.random() - 0.5) * CONFIG.VIRUS_DIFFUSION_RATE
+            (random() - 0.5) * CONFIG.VIRUS_DIFFUSION_RATE,
+            (random() - 0.5) * CONFIG.VIRUS_DIFFUSION_RATE
         ),
 
         // Viral genome
@@ -62,25 +63,25 @@ function generateViralGenome() {
         id: generateUUID(),
 
         // Infection properties
-        host_specificity: Math.random() * 0.5 + 0.3, // How specific to certain hosts
-        injection_speed: Math.random() * 0.5 + 0.3,
-        replication_rate: Math.random() * 0.5 + 0.3,
+        host_specificity: random() * 0.5 + 0.3, // How specific to certain hosts
+        injection_speed: random() * 0.5 + 0.3,
+        replication_rate: random() * 0.5 + 0.3,
 
         // Lifecycle preferences
-        lytic_preference: Math.random(), // vs lysogenic
-        burst_size: Math.floor(5 + Math.random() * 15),
+        lytic_preference: random(), // vs lysogenic
+        burst_size: Math.floor(5 + random() * 15),
 
         // Evasion
-        crispr_evasion: Math.random() * 0.3, // Ability to evade CRISPR
+        crispr_evasion: random() * 0.3, // Ability to evade CRISPR
 
         // Markers for host recognition
         surface_markers: [
-            Math.random().toString(36).substring(7),
-            Math.random().toString(36).substring(7)
+            random().toString(36).substring(7),
+            random().toString(36).substring(7)
         ],
 
         // For transduction
-        packaging_error_rate: 0.01 + Math.random() * 0.09 // Chance to package host DNA
+        packaging_error_rate: 0.01 + random() * 0.09 // Chance to package host DNA
     };
 }
 
@@ -92,8 +93,8 @@ export function cloneVirus(virus, mutations = true) {
         id: generateUUID(),
         position: vec(virus.position.x, virus.position.y),
         velocity: vec(
-            (Math.random() - 0.5) * CONFIG.VIRUS_DIFFUSION_RATE,
-            (Math.random() - 0.5) * CONFIG.VIRUS_DIFFUSION_RATE
+            (random() - 0.5) * CONFIG.VIRUS_DIFFUSION_RATE,
+            (random() - 0.5) * CONFIG.VIRUS_DIFFUSION_RATE
         ),
         genome: JSON.parse(JSON.stringify(virus.genome)),
         stage: VIRUS_STAGES.FREE,
@@ -108,7 +109,7 @@ export function cloneVirus(virus, mutations = true) {
     };
 
     // Apply mutations
-    if (mutations && Math.random() < CONFIG.VIRUS_MUTATION_RATE) {
+    if (mutations && random() < CONFIG.VIRUS_MUTATION_RATE) {
         mutateViralGenome(clone.genome);
     }
 
@@ -121,18 +122,18 @@ export function cloneVirus(virus, mutations = true) {
  */
 function mutateViralGenome(genome) {
     const mutations = [
-        () => genome.injection_speed += (Math.random() - 0.5) * 0.1,
-        () => genome.replication_rate += (Math.random() - 0.5) * 0.1,
-        () => genome.lytic_preference += (Math.random() - 0.5) * 0.1,
-        () => genome.burst_size += Math.floor((Math.random() - 0.5) * 4),
-        () => genome.crispr_evasion += (Math.random() - 0.5) * 0.1,
-        () => genome.host_specificity += (Math.random() - 0.5) * 0.1
+        () => genome.injection_speed += (random() - 0.5) * 0.1,
+        () => genome.replication_rate += (random() - 0.5) * 0.1,
+        () => genome.lytic_preference += (random() - 0.5) * 0.1,
+        () => genome.burst_size += Math.floor((random() - 0.5) * 4),
+        () => genome.crispr_evasion += (random() - 0.5) * 0.1,
+        () => genome.host_specificity += (random() - 0.5) * 0.1
     ];
 
     // Apply 1-3 random mutations
-    const count = 1 + Math.floor(Math.random() * 3);
+    const count = 1 + Math.floor(random() * 3);
     for (let i = 0; i < count; i++) {
-        const mutation = mutations[Math.floor(Math.random() * mutations.length)];
+        const mutation = mutations[Math.floor(random() * mutations.length)];
         mutation();
     }
 
@@ -152,7 +153,7 @@ function mutateViralGenome(genome) {
             }
             
             // If < 10% immune, evasion can drift downward (no selection pressure)
-            if (immuneRatio < 0.1 && Math.random() < 0.3) {
+            if (immuneRatio < 0.1 && random() < 0.3) {
                 genome.crispr_evasion -= 0.02;
             }
         }
@@ -187,7 +188,7 @@ export function canInfect(virus, host) {
 
     // Check host susceptibility
     const susceptibility = host.genome.viral?.susceptibility || 0.5;
-    if (Math.random() > susceptibility) return false;
+    if (random() > susceptibility) return false;
 
     // Check host specificity
     const specificityMatch = calculateSpecificityMatch(virus, host);
@@ -195,7 +196,7 @@ export function canInfect(virus, host) {
 
     // Check resistance from plasmids
     const resistance = host.plasmid_resistance_bonus || 0;
-    if (Math.random() < resistance) return false;
+    if (random() < resistance) return false;
 
     return true;
 }

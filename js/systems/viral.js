@@ -20,6 +20,7 @@ import {
     VIRUS_STAGES
 } from '../core/virus.js';
 import { releaseDNAFragments } from './hgt.js';
+import { random } from '../utils/rng.js';
 
 /**
  * Process all viral activity
@@ -80,8 +81,8 @@ function updateFreeViruses(dt) {
         virus.lifespan -= dt;
 
         // Brownian motion / diffusion
-        virus.velocity.x += (Math.random() - 0.5) * CONFIG.VIRUS_DIFFUSION_RATE * dt;
-        virus.velocity.y += (Math.random() - 0.5) * CONFIG.VIRUS_DIFFUSION_RATE * dt;
+        virus.velocity.x += (random() - 0.5) * CONFIG.VIRUS_DIFFUSION_RATE * dt;
+        virus.velocity.y += (random() - 0.5) * CONFIG.VIRUS_DIFFUSION_RATE * dt;
 
         // Damping
         virus.velocity.x *= 0.98;
@@ -185,7 +186,7 @@ function checkCRISPRImmunity(host, virus) {
             virus.genome.surface_markers.includes(memory.virus_marker)) {
             // Immunity check
             const immunityChance = host.genome.crispr.efficiency * (1 - virus.genome.crispr_evasion);
-            return Math.random() < immunityChance;
+            return random() < immunityChance;
         }
     }
 
@@ -252,7 +253,7 @@ function updateInfection(host, virus, dt) {
                 virus.stage = VIRUS_STAGES.INJECTED;
 
                 // Decide lytic vs lysogenic
-                if (Math.random() < virus.genome.lytic_preference) {
+                if (random() < virus.genome.lytic_preference) {
                     infection.stage = 'lytic';
                     virus.stage = VIRUS_STAGES.LYTIC;
                 } else {
@@ -309,7 +310,7 @@ function processLysogenicCycle(host, virus, dt) {
         triggerChance *= 3;
     }
 
-    if (Math.random() < triggerChance) {
+    if (random() < triggerChance) {
         // Switch to lytic
         host.infection.stage = 'lytic';
         host.infection.progress = 0;
@@ -334,11 +335,11 @@ function burstHost(host, virus) {
     // Release new viruses
     for (let i = 0; i < burstCount; i++) {
         const newVirus = cloneVirus(virus);
-        newVirus.position.x = pos.x + (Math.random() - 0.5) * 30;
-        newVirus.position.y = pos.y + (Math.random() - 0.5) * 30;
+        newVirus.position.x = pos.x + (random() - 0.5) * 30;
+        newVirus.position.y = pos.y + (random() - 0.5) * 30;
 
         // Check for transduction (packaging host DNA)
-        if (Math.random() < virus.genome.packaging_error_rate) {
+        if (random() < virus.genome.packaging_error_rate) {
             const hostGenes = extractHostGenes(host);
             if (hostGenes) {
                 newVirus.cargo = {
@@ -378,7 +379,7 @@ function burstHost(host, virus) {
 function extractHostGenes(host) {
     // Package random genetic information
     const geneTypes = ['metabolism', 'social', 'motor', 'sensor'];
-    const type = geneTypes[Math.floor(Math.random() * geneTypes.length)];
+    const type = geneTypes[Math.floor(random() * geneTypes.length)];
 
     switch (type) {
         case 'metabolism':
@@ -396,7 +397,7 @@ function extractHostGenes(host) {
             };
         case 'motor':
             if (host.genome.motors.length > 0) {
-                const motor = host.genome.motors[Math.floor(Math.random() * host.genome.motors.length)];
+                const motor = host.genome.motors[Math.floor(random() * host.genome.motors.length)];
                 return {
                     type: 'motor',
                     motor: JSON.parse(JSON.stringify(motor)),
@@ -406,7 +407,7 @@ function extractHostGenes(host) {
             return null;
         case 'sensor':
             if (host.genome.sensors.length > 0) {
-                const sensor = host.genome.sensors[Math.floor(Math.random() * host.genome.sensors.length)];
+                const sensor = host.genome.sensors[Math.floor(random() * host.genome.sensors.length)];
                 return {
                     type: 'sensor',
                     sensor: JSON.parse(JSON.stringify(sensor)),
@@ -473,13 +474,13 @@ export function processTransduction(virus, newHost) {
  * Spawn new viruses randomly
  */
 function spawnNewViruses(dt) {
-    if (Math.random() > CONFIG.VIRUS_SPAWN_RATE * dt) return;
+    if (random() > CONFIG.VIRUS_SPAWN_RATE * dt) return;
     if (state.viruses.length >= CONFIG.MAX_VIRUSES) return;
 
     const virus = createVirus({
         position: {
-            x: Math.random() * CONFIG.WORLD_WIDTH,
-            y: Math.random() * CONFIG.WORLD_HEIGHT
+            x: random() * CONFIG.WORLD_WIDTH,
+            y: random() * CONFIG.WORLD_HEIGHT
         }
     });
 
@@ -495,8 +496,8 @@ export function initViruses(count = CONFIG.INITIAL_VIRUS_COUNT) {
     for (let i = 0; i < count; i++) {
         addVirus(createVirus({
             position: {
-                x: Math.random() * CONFIG.WORLD_WIDTH,
-                y: Math.random() * CONFIG.WORLD_HEIGHT
+                x: random() * CONFIG.WORLD_WIDTH,
+                y: random() * CONFIG.WORLD_HEIGHT
             }
         }));
     }

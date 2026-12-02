@@ -10,6 +10,7 @@
 
 import { CONFIG } from '../config.js';
 import { state } from '../state.js';
+import { random } from './rng.js';
 
 /**
  * Object pool for reusable objects
@@ -315,7 +316,7 @@ export const ArrayUtils = {
      */
     shuffle(array) {
         for (let i = array.length - 1; i > 0; i--) {
-            const j = Math.floor(Math.random() * (i + 1));
+            const j = Math.floor(random() * (i + 1));
             [array[i], array[j]] = [array[j], array[i]];
         }
         return array;
@@ -369,7 +370,7 @@ export class AdaptiveQuality {
 
         // Skip some updates based on quality
         const skipChance = 1 - this.currentQuality;
-        return Math.random() < skipChance * 0.5;
+        return random() < skipChance * 0.5;
     }
 }
 

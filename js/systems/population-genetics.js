@@ -15,6 +15,7 @@
 import { CONFIG } from '../config.js';
 import { state } from '../state.js';
 import { neutralGeneticDistance } from '../core/genome.js';
+import { random } from '../utils/rng.js';
 
 // Population genetics tracking per species
 const speciesGenetics = new Map();  // species_marker -> genetics object
@@ -99,8 +100,8 @@ function calculateGeneticDiversity(speciesMembers) {
     let comparisons = 0;
 
     for (let i = 0; i < sampleSize; i++) {
-        const agentA = speciesMembers[Math.floor(Math.random() * speciesMembers.length)];
-        const agentB = speciesMembers[Math.floor(Math.random() * speciesMembers.length)];
+        const agentA = speciesMembers[Math.floor(random() * speciesMembers.length)];
+        const agentB = speciesMembers[Math.floor(random() * speciesMembers.length)];
 
         if (agentA !== agentB) {
             totalDistance += neutralGeneticDistance(agentA.genome, agentB.genome);
@@ -419,8 +420,8 @@ export function calculateFst(speciesA, speciesB, agents) {
     const sampleSize = Math.min(10, membersA.length, membersB.length);
 
     for (let i = 0; i < sampleSize; i++) {
-        const agentA = membersA[Math.floor(Math.random() * membersA.length)];
-        const agentB = membersB[Math.floor(Math.random() * membersB.length)];
+        const agentA = membersA[Math.floor(random() * membersA.length)];
+        const agentB = membersB[Math.floor(random() * membersB.length)];
         betweenDistance += neutralGeneticDistance(agentA.genome, agentB.genome);
     }
     const totalDiversity = betweenDistance / sampleSize;
@@ -491,7 +492,7 @@ export function updateBeneficialMutations(dt) {
 
             // Add drift component for small frequencies
             const driftMagnitude = Math.sqrt(p * (1 - p) / (2 * Ne)) * 0.1;
-            const drift = (Math.random() - 0.5) * driftMagnitude * dt;
+            const drift = (random() - 0.5) * driftMagnitude * dt;
 
             mutation.frequency = Math.max(0, Math.min(1, p + dp + drift));
 
@@ -665,7 +666,7 @@ export function applyMullersRatchet(genome, asexualGenerations) {
     // This models the loss of the "least loaded class" in asexual populations
     const ratchetProbability = Math.min(0.3, 0.02 * (asexualGenerations - 4));
 
-    if (Math.random() < ratchetProbability) {
+    if (random() < ratchetProbability) {
         // Ratchet clicks - accumulate a slightly deleterious mutation that can't be removed
         if (!genome.genetic_load) {
             genome.genetic_load = { lethal_equivalents: 0, mildly_deleterious: 0 };
@@ -676,7 +677,7 @@ export function applyMullersRatchet(genome, asexualGenerations) {
             (genome.genetic_load.mildly_deleterious || 0) + 0.02;
 
         // Occasionally, a more severe mutation fixes
-        if (Math.random() < 0.1) {
+        if (random() < 0.1) {
             genome.genetic_load.lethal_equivalents =
                 (genome.genetic_load.lethal_equivalents || 0) + 0.05;
         }
@@ -843,8 +844,8 @@ export function estimateNeFromCoalescent(sampleLineages) {
     const sampleSize = Math.min(20, sampleLineages.length);
 
     for (let i = 0; i < sampleSize; i++) {
-        const lineageA = sampleLineages[Math.floor(Math.random() * sampleLineages.length)];
-        const lineageB = sampleLineages[Math.floor(Math.random() * sampleLineages.length)];
+        const lineageA = sampleLineages[Math.floor(random() * sampleLineages.length)];
+        const lineageB = sampleLineages[Math.floor(random() * sampleLineages.length)];
 
         if (lineageA === lineageB) continue;
 

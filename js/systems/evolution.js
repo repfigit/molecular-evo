@@ -24,6 +24,7 @@ import { createAgent, shouldDie, killAgent, createOffspringLineage } from '../co
 import { addOrganicMatter } from './environment.js';
 import { updateSpeciesTracking } from '../core/species.js';
 import { createCorpse } from './corpse.js';
+import { random } from '../utils/rng.js';
 
 /**
  * Process one evolution cycle
@@ -248,21 +249,30 @@ export function calculateFitness(agent) {
 /**
  * Calculate rarity bonus for frequency-dependent selection
  * Rare species/strategies have a slight advantage
+ * Uses O(1) cached species counts per tick (eliminates O(N^2) filter scan)
  */
 function calculateRarityBonus(agent) {
-    // Use cached alive agents from state if available
-    const agents = state.agents.filter(a => a.alive);
-    const totalAgents = agents.length;
-    
+    let counts = state.frameCache.speciesCounts;
+    let totalAgents = state.frameCache.aliveCount;
+
+    if (!counts || state.frameCache.speciesCountsTick !== state.tick) {
+        counts = new Map();
+        totalAgents = 0;
+        for (const a of state.agents) {
+            if (!a.alive) continue;
+            totalAgents++;
+            const sp = a.genome.species_marker;
+            counts.set(sp, (counts.get(sp) || 0) + 1);
+        }
+        state.frameCache.speciesCounts = counts;
+        state.frameCache.speciesCountsTick = state.tick;
+    }
+
     if (totalAgents === 0) return 0;
-    
-    // Count agents with same species
-    const sameSpecies = agents.filter(a => 
-        a.genome.species_marker === agent.genome.species_marker
-    ).length;
-    
+
+    const sameSpecies = counts.get(agent.genome.species_marker) || 0;
     const frequency = sameSpecies / totalAgents;
-    
+
     // Rare species (< 10% of population) get a bonus
     // Common species (> 50% of population) get a penalty
     if (frequency < 0.1) {
@@ -270,7 +280,7 @@ function calculateRarityBonus(agent) {
     } else if (frequency > 0.5) {
         return -5 * (frequency - 0.5);  // Up to -2.5 penalty for very common
     }
-    
+
     return 0;
 }
 
@@ -298,7 +308,7 @@ function processReproduction(eligible) {
         // Decide reproduction type based on parent's evolved sexual tendency
         // (Red Queen hypothesis: sex should evolve under parasite pressure)
         const sexualChance = parent.genome.metabolism.sexual_tendency ?? CONFIG.SEXUAL_REPRODUCTION_RATE ?? 0.3;
-        const useSexual = Math.random() < sexualChance;
+        const useSexual = random() < sexualChance;
 
         if (useSexual) {
             // Find a mate
@@ -385,7 +395,7 @@ function findMate(agent, candidates) {
 
         // Tournament selection with bias toward higher compatibility
         const topCandidates = scored.slice(0, Math.min(scored.length, CONFIG.TOURNAMENT_SIZE * 2));
-        return topCandidates[Math.floor(Math.random() * Math.min(3, topCandidates.length))].agent;
+        return topCandidates[Math.floor(random() * Math.min(3, topCandidates.length))].agent;
     }
 
     // Fall back to any compatible candidate (cross-species mating is rare)
@@ -395,7 +405,7 @@ function findMate(agent, candidates) {
 
     if (compatible.length > 0) {
         // Lower probability of cross-species mating
-        if (Math.random() > 0.3) return null;  // 70% chance to reject cross-species
+        if (random() > 0.3) return null;  // 70% chance to reject cross-species
         return tournamentSelect(compatible, CONFIG.TOURNAMENT_SIZE);
     }
 
@@ -410,7 +420,7 @@ function tournamentSelect(population, tournamentSize) {
     if (population.length === 0) return null;
     if (population.length <= tournamentSize) {
         // Return the fittest (but with some drift for small populations)
-        if (population.length < 5 && Math.random() < 0.2) {
+        if (population.length < 5 && random() < 0.2) {
             // GENETIC DRIFT: In small populations, random selection sometimes
             return population[randomInt(0, population.length - 1)];
         }
@@ -422,14 +432,14 @@ function tournamentSelect(population, tournamentSize) {
     // Random tournament
     const tournament = [];
     for (let i = 0; i < tournamentSize; i++) {
-        const idx = Math.floor(Math.random() * population.length);
+        const idx = Math.floor(random() * population.length);
         tournament.push(population[idx]);
     }
 
     // IMPROVED SELECTION: Not always the fittest wins
     // 80% chance: best fitness wins
     // 20% chance: random selection (genetic drift)
-    if (Math.random() < 0.8) {
+    if (random() < 0.8) {
         return tournament.reduce((best, current) =>
             (current.fitness || 0) > (best.fitness || 0) ? current : best
         );
@@ -497,8 +507,8 @@ function asexualReproduction(parent) {
     });
 
     // Position near parent
-    const angle = Math.random() * Math.PI * 2;
-    const spawnDist = 20 + Math.random() * 10;
+    const angle = random() * Math.PI * 2;
+    const spawnDist = 20 + random() * 10;
     offspring.position.x = parent.position.x + Math.cos(angle) * spawnDist;
     offspring.position.y = parent.position.y + Math.sin(angle) * spawnDist;
 
@@ -544,7 +554,7 @@ function sexualReproduction(parent1, parent2) {
     childGenome.generation = Math.max(parent1.genome.generation, parent2.genome.generation) + 1;
 
     // Apply mutations (lower rate for sexual reproduction, if enabled)
-    if (CONFIG.ENABLE_MUTATIONS && Math.random() < 0.5) {
+    if (CONFIG.ENABLE_MUTATIONS && random() < 0.5) {
         mutateGenome(childGenome);
     }
 
@@ -570,7 +580,7 @@ function sexualReproduction(parent1, parent2) {
             parent1Id: parent1.id,
             parent2Id: parent2.id
         });
-    } else if (parentsAreDifferentSpecies && Math.random() < 0.3) {
+    } else if (parentsAreDifferentSpecies && random() < 0.3) {
         // Hybrid speciation - offspring of different species sometimes forms new species
         childGenome.species_marker = randomInt(0, 1000000);
 
@@ -599,8 +609,8 @@ function sexualReproduction(parent1, parent2) {
     offspring.position.y = (parent1.position.y + parent2.position.y) / 2;
 
     // Add some randomness
-    offspring.position.x += (Math.random() - 0.5) * 20;
-    offspring.position.y += (Math.random() - 0.5) * 20;
+    offspring.position.x += (random() - 0.5) * 20;
+    offspring.position.y += (random() - 0.5) * 20;
 
     // Clamp to world bounds
     offspring.position.x = Math.max(10, Math.min(CONFIG.WORLD_WIDTH - 10, offspring.position.x));
@@ -625,7 +635,7 @@ function sexualReproduction(parent1, parent2) {
         offspring.hybridPenalty = hybridPenalty;
 
         // Very incompatible hybrids may be inviable (stillborn)
-        if (hybridPenalty > 0.8 && Math.random() < hybridPenalty) {
+        if (hybridPenalty > 0.8 && random() < hybridPenalty) {
             logEvent('hybrid_inviability', {
                 parent1Species: parent1.genome.species_marker,
                 parent2Species: parent2.genome.species_marker,

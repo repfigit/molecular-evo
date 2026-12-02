@@ -36,6 +36,7 @@
 import { CONFIG } from '../config.js';
 import { state, logEvent } from '../state.js';
 import { generateUUID, randomInt, randomRange, clamp } from '../utils/math.js';
+import { random } from '../utils/rng.js';
 
 // ============================================================================
 // INNATE IMMUNITY
@@ -54,7 +55,7 @@ export function createDefaultInnateImmunity() {
         inflammation_level: 0,
 
         // Fever capability
-        fever_capable: Math.random() < 0.7,
+        fever_capable: random() < 0.7,
         fever_active: false,
         fever_intensity: 0,
 
@@ -108,7 +109,7 @@ export function processInnateImmunity(agent, dt) {
     // Check for autoimmunity (high investment = risk of self-attack)
     if (innate.investment_level > CONFIG.AUTOIMMUNITY_THRESHOLD) {
         const autoimmune_risk = (innate.investment_level - CONFIG.AUTOIMMUNITY_THRESHOLD) * 0.1;
-        if (Math.random() < autoimmune_risk * dt) {
+        if (random() < autoimmune_risk * dt) {
             agent.energy -= CONFIG.AUTOIMMUNITY_DAMAGE;
             logEvent('autoimmune_damage', { agent: agent.id });
         }
@@ -148,7 +149,7 @@ export function triggerInnateResponse(agent, pathogen) {
     }
 
     // Check if innate immunity blocks the infection
-    const blocked = Math.random() < response_strength * innate.investment_level;
+    const blocked = random() < response_strength * innate.investment_level;
 
     if (blocked) {
         logEvent('innate_immunity_blocked', {
@@ -247,8 +248,8 @@ export function inheritMHC(parentA, parentB) {
 
         // Child gets one allele from each parent
         childLoci.push({
-            allele_a: Math.random() < 0.5 ? locusA.allele_a : locusA.allele_b,
-            allele_b: Math.random() < 0.5 ? locusB.allele_a : locusB.allele_b
+            allele_a: random() < 0.5 ? locusA.allele_a : locusA.allele_b,
+            allele_b: random() < 0.5 ? locusB.allele_a : locusB.allele_b
         });
     }
 
@@ -266,10 +267,10 @@ export function inheritMHC(parentA, parentB) {
 function mutateMHC(mhc) {
     for (const locus of mhc.loci) {
         // MHC has high mutation rate due to balancing selection
-        if (Math.random() < 0.01) {
+        if (random() < 0.01) {
             locus.allele_a = randomInt(0, CONFIG.MHC_ALLELE_RANGE);
         }
-        if (Math.random() < 0.01) {
+        if (random() < 0.01) {
             locus.allele_b = randomInt(0, CONFIG.MHC_ALLELE_RANGE);
         }
     }
@@ -397,7 +398,7 @@ function tryFormMemory(agent) {
     }
 
     // Try to form new memory
-    if (Math.random() > crispr.efficiency * CONFIG.CRISPR_MEMORY_FORMATION_RATE) {
+    if (random() > crispr.efficiency * CONFIG.CRISPR_MEMORY_FORMATION_RATE) {
         return;
     }
 
@@ -421,8 +422,8 @@ function tryFormMemory(agent) {
         virus_genome_id: infection.virus_genome_id,
         virus_marker: virus?.genome.surface_markers[0] || infection.virus_genome_id,
         formed_tick: state.tick,
-        strength: 0.5 + Math.random() * 0.3,
-        affinity: 0.3 + Math.random() * 0.2, // Initial affinity
+        strength: 0.5 + random() * 0.3,
+        affinity: 0.3 + random() * 0.2, // Initial affinity
         age: 0,
         encounters: 1
     };
@@ -454,7 +455,7 @@ export function checkImmunity(agent, virus) {
         genome: virus.genome,
         patterns: {
             dsRNA: true, // Viruses typically have dsRNA
-            lipid: Math.random() < 0.3 // Some have lipid envelope
+            lipid: random() < 0.3 // Some have lipid envelope
         }
     });
 
@@ -488,7 +489,7 @@ export function checkImmunity(agent, virus) {
                 logEvent('immunopathology', { agent: agent.id });
             }
 
-            if (Math.random() < immuneChance) {
+            if (random() < immuneChance) {
                 // Strengthen memory on successful defense (affinity maturation)
                 memory.strength = Math.min(1, memory.strength + CONFIG.AFFINITY_MATURATION_RATE);
                 memory.affinity = Math.min(1, (memory.affinity || 0.5) + 0.02);
@@ -502,7 +503,7 @@ export function checkImmunity(agent, virus) {
         // Marker match (cross-immunity)
         if (virus.genome.surface_markers.includes(memory.virus_marker)) {
             const crossImmunity = memory.strength * crispr.efficiency * 0.5 + mhc_bonus;
-            if (Math.random() < crossImmunity) {
+            if (random() < crossImmunity) {
                 memory.encounters++;
                 agent.recent_defense = true;
 
@@ -512,7 +513,7 @@ export function checkImmunity(agent, virus) {
     }
 
     // Check virus evasion
-    if (Math.random() < virus.genome.crispr_evasion) {
+    if (random() < virus.genome.crispr_evasion) {
         return { immune: false, strength: 0, layer: 'evaded' };
     }
 
@@ -579,7 +580,7 @@ function checkMaternalImmunity(agent, virus) {
     for (const mem of maternal.inherited_memories) {
         if (virus.genome.surface_markers.includes(mem.virus_marker)) {
             const immune_chance = mem.strength * maternal.protection_level * maternal.strength;
-            if (Math.random() < immune_chance) {
+            if (random() < immune_chance) {
                 return { immune: true, strength: mem.strength };
             }
         }
@@ -587,7 +588,7 @@ function checkMaternalImmunity(agent, virus) {
 
     // General passive protection
     const passive_protection = maternal.protection_level * maternal.strength * 0.3;
-    if (Math.random() < passive_protection) {
+    if (random() < passive_protection) {
         return { immune: true, strength: passive_protection };
     }
 
@@ -634,7 +635,7 @@ export function shouldTolerate(agent, infection_severity) {
 
         // Low energy = prefer tolerance to save resources
         if (energy_ratio < 0.4) {
-            return Math.random() < CONFIG.TOLERANCE_BENEFIT;
+            return random() < CONFIG.TOLERANCE_BENEFIT;
         }
     }
 
@@ -709,7 +710,7 @@ function inheritCRISPR(parent, child) {
 
     // Copy some memories (with reduced strength - not full affinity maturation)
     for (const memory of parent.genome.crispr.memory) {
-        if (Math.random() < CONFIG.CRISPR_INHERITANCE_RATE) {
+        if (random() < CONFIG.CRISPR_INHERITANCE_RATE) {
             child.genome.crispr.memory.push({
                 id: generateUUID(),
                 virus_genome_id: memory.virus_genome_id,
@@ -740,7 +741,7 @@ function inheritInnateImmunity(parentA, child, parentB = null) {
     // Blend traits (with mutation)
     const blend = (valA, valB, mutationStrength = 0.1) => {
         const base = valB !== undefined ? (valA + valB) / 2 : valA;
-        const mutation = (Math.random() - 0.5) * 2 * mutationStrength;
+        const mutation = (random() - 0.5) * 2 * mutationStrength;
         return clamp(base + mutation, 0, 1);
     };
 
@@ -752,7 +753,7 @@ function inheritInnateImmunity(parentA, child, parentB = null) {
         inflammation_active: false,
         inflammation_level: 0,
         fever_capable: innateB
-            ? (Math.random() < 0.5 ? innateA.fever_capable : innateB.fever_capable)
+            ? (random() < 0.5 ? innateA.fever_capable : innateB.fever_capable)
             : innateA.fever_capable,
         fever_active: false,
         fever_intensity: 0,
@@ -851,8 +852,8 @@ export function initImmunity(agent) {
     // Initialize CRISPR (adaptive immunity)
     if (!agent.genome.crispr) {
         agent.genome.crispr = {
-            active: Math.random() < 0.3, // 30% chance to have CRISPR
-            efficiency: 0.2 + Math.random() * 0.4,
+            active: random() < 0.3, // 30% chance to have CRISPR
+            efficiency: 0.2 + random() * 0.4,
             memory: []
         };
     }

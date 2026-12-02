@@ -10,6 +10,7 @@
 
 import { CONFIG } from '../config.js';
 import { state } from '../state.js';
+import { random } from '../utils/rng.js';
 
 // Niche construction effect maps
 const biofilmGrid = [];    // Biofilm coverage density
@@ -255,9 +256,9 @@ function renderBiofilmLayer(ctx) {
             if (intensity > 0.3) {
                 ctx.fillStyle = `rgba(80, 180, 80, ${intensity * 0.15})`;
                 for (let i = 0; i < Math.floor(intensity * 3); i++) {
-                    const px = worldX + Math.random() * GRID_SIZE;
-                    const py = worldY + Math.random() * GRID_SIZE;
-                    const radius = 1 + Math.random() * 2;
+                    const px = worldX + random() * GRID_SIZE;
+                    const py = worldY + random() * GRID_SIZE;
+                    const radius = 1 + random() * 2;
                     ctx.beginPath();
                     ctx.arc(px, py, radius, 0, Math.PI * 2);
                     ctx.fill();
@@ -328,8 +329,8 @@ function renderPheromoneLayer(ctx) {
                 const dotCount = Math.floor(marker.intensity * 2);
                 ctx.fillStyle = `rgba(255, 100, 255, ${marker.intensity * 0.5})`;
                 for (let i = 0; i < dotCount; i++) {
-                    const px = worldX + Math.random() * GRID_SIZE;
-                    const py = worldY + Math.random() * GRID_SIZE;
+                    const px = worldX + random() * GRID_SIZE;
+                    const py = worldY + random() * GRID_SIZE;
                     ctx.beginPath();
                     ctx.arc(px, py, 0.5, 0, Math.PI * 2);
                     ctx.fill();

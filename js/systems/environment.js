@@ -11,6 +11,7 @@
 import { CONFIG } from '../config.js';
 import { state } from '../state.js';
 import { clamp, lerp } from '../utils/math.js';
+import { random } from '../utils/rng.js';
 
 // === ENVIRONMENTAL HETEROGENEITY ===
 // Persistent spatial zones with different selection regimes
@@ -31,10 +32,10 @@ export function createEnvironment() {
         const row = [];
         for (let x = 0; x < cols; x++) {
             row.push({
-                chemical_A: Math.random() * 0.5 + 0.25,
-                chemical_B: Math.random() * 0.5 + 0.25,
+                chemical_A: random() * 0.5 + 0.25,
+                chemical_B: random() * 0.5 + 0.25,
                 light: calculateLightLevel(x, y, cols, rows),
-                organic_matter: Math.random() * 0.2
+                organic_matter: random() * 0.2
             });
         }
         resources.push(row);
@@ -63,8 +64,30 @@ export function createEnvironment() {
  */
 function calculateLightLevel(x, y, cols, rows) {
     const verticalGradient = 1 - (y / rows);
-    const noise = (Math.random() - 0.5) * 0.2;
+    const noise = (random() - 0.5) * 0.2;
     return clamp(verticalGradient * 0.8 + 0.2 + noise, 0, 1);
+}
+
+/**
+ * Restore environmental zones from a saved snapshot
+ */
+export function setEnvironmentalZones(zones) {
+    environmentalZones = Array.isArray(zones) ? zones.map(z => ({ ...z })) : [];
+    if (state.environment) {
+        state.environment.zones = environmentalZones;
+    }
+    return environmentalZones;
+}
+
+/**
+ * Restore geographic barriers from a saved snapshot
+ */
+export function setGeographicBarriers(barriers) {
+    geographicBarriers = Array.isArray(barriers) ? barriers.map(b => ({ ...b })) : [];
+    if (state.environment) {
+        state.environment.barriers = geographicBarriers;
+    }
+    return geographicBarriers;
 }
 
 /**
@@ -88,13 +111,13 @@ export function initEnvironmentalZones() {
     environmentalZones = [];
 
     // Create 4-6 distinct zones with different selection regimes
-    const zoneCount = 4 + Math.floor(Math.random() * 3);
+    const zoneCount = 4 + Math.floor(random() * 3);
     const resourceTypes = ['chemical_A', 'chemical_B', 'light', 'organic_matter'];
 
     for (let i = 0; i < zoneCount; i++) {
         // Position zones somewhat evenly distributed
-        const angle = (i / zoneCount) * Math.PI * 2 + Math.random() * 0.5;
-        const dist = 0.25 + Math.random() * 0.2;  // 25-45% from center
+        const angle = (i / zoneCount) * Math.PI * 2 + random() * 0.5;
+        const dist = 0.25 + random() * 0.2;  // 25-45% from center
         const centerX = CONFIG.WORLD_WIDTH * 0.5 + Math.cos(angle) * CONFIG.WORLD_WIDTH * dist;
         const centerY = CONFIG.WORLD_HEIGHT * 0.5 + Math.sin(angle) * CONFIG.WORLD_HEIGHT * dist;
 
@@ -105,27 +128,27 @@ export function initEnvironmentalZones() {
             // Spatial extent
             centerX: clamp(centerX, 100, CONFIG.WORLD_WIDTH - 100),
             centerY: clamp(centerY, 100, CONFIG.WORLD_HEIGHT - 100),
-            radius: 80 + Math.random() * 120,  // 80-200 radius
+            radius: 80 + random() * 120,  // 80-200 radius
 
             // SELECTION REGIME - different optima in each zone
             temperatureOptimum: 0.25 + (i / zoneCount) * 0.5,  // Gradient from cold to hot
             dominantResource: resourceTypes[i % resourceTypes.length],
-            predationRisk: Math.random(),  // 0-1, how dangerous the zone is
+            predationRisk: random(),  // 0-1, how dangerous the zone is
 
             // Zone characteristics affecting fitness
-            resourceMultiplier: 0.6 + Math.random() * 0.8,  // 0.6-1.4
-            viscosityModifier: 0.8 + Math.random() * 0.4,   // 0.8-1.2
-            toxicityLevel: Math.random() * 0.3,             // 0-0.3 background toxicity
+            resourceMultiplier: 0.6 + random() * 0.8,  // 0.6-1.4
+            viscosityModifier: 0.8 + random() * 0.4,   // 0.8-1.2
+            toxicityLevel: random() * 0.3,             // 0-0.3 background toxicity
 
             // Zone stability (how predictable the zone is)
-            stability: 0.5 + Math.random() * 0.5,  // 0.5-1.0
+            stability: 0.5 + random() * 0.5,  // 0.5-1.0
 
             // === ECOLOGICAL SUCCESSION STATE ===
             // Tracks time since disturbance and community development
             succession: {
                 stage: 0,                          // 0 = pioneer, 1 = climax
                 time_since_disturbance: 0,         // Ticks since last major disturbance
-                climax_time: 2000 + Math.random() * 2000,  // Ticks to reach climax
+                climax_time: 2000 + random() * 2000,  // Ticks to reach climax
                 disturbance_history: [],           // Recent disturbance events
                 current_density: 0,                // Organism density affects succession
                 pioneer_threshold: 0.3,            // Stage < this = early succession
@@ -441,9 +464,9 @@ export function checkNaturalDisturbances(dt) {
         const climaxResistance = zone.succession.stage * 0.5;
         const effectiveRate = disturbanceRate * (1 - stability * 0.5) * (1 - climaxResistance);
 
-        if (Math.random() < effectiveRate) {
+        if (random() < effectiveRate) {
             // Natural disturbance event
-            const severity = 0.3 + Math.random() * 0.5;  // 0.3-0.8 severity
+            const severity = 0.3 + random() * 0.5;  // 0.3-0.8 severity
             triggerDisturbance(zone.id, severity);
 
             // Could trigger catastrophe in state for agents
@@ -556,7 +579,7 @@ export function initGeographicBarriers() {
     geographicBarriers = [];
 
     // Create 1-3 major barriers
-    const barrierCount = 1 + Math.floor(Math.random() * 3);
+    const barrierCount = 1 + Math.floor(random() * 3);
 
     for (let i = 0; i < barrierCount; i++) {
         const barrier = createBarrier(i);
@@ -582,23 +605,23 @@ function createBarrier(id) {
     const type = barrierTypes[id % barrierTypes.length];
 
     // Determine orientation and position
-    const isVertical = Math.random() > 0.5;
-    const position = 0.25 + Math.random() * 0.5;  // 25-75% across the world
+    const isVertical = random() > 0.5;
+    const position = 0.25 + random() * 0.5;  // 25-75% across the world
 
     let startX, startY, endX, endY, width;
 
     if (isVertical) {
         startX = CONFIG.WORLD_WIDTH * position;
         startY = CONFIG.WORLD_HEIGHT * 0.05;
-        endX = startX + (Math.random() - 0.5) * CONFIG.WORLD_WIDTH * 0.2;  // Slight curve
+        endX = startX + (random() - 0.5) * CONFIG.WORLD_WIDTH * 0.2;  // Slight curve
         endY = CONFIG.WORLD_HEIGHT * 0.95;
-        width = 30 + Math.random() * 40;  // 30-70 pixels wide
+        width = 30 + random() * 40;  // 30-70 pixels wide
     } else {
         startX = CONFIG.WORLD_WIDTH * 0.05;
         startY = CONFIG.WORLD_HEIGHT * position;
         endX = CONFIG.WORLD_WIDTH * 0.95;
-        endY = startY + (Math.random() - 0.5) * CONFIG.WORLD_HEIGHT * 0.2;
-        width = 30 + Math.random() * 40;
+        endY = startY + (random() - 0.5) * CONFIG.WORLD_HEIGHT * 0.2;
+        width = 30 + random() * 40;
     }
 
     return {
@@ -615,7 +638,7 @@ function createBarrier(id) {
 
         // Barrier properties
         permeability: getBarrierPermeability(type),  // 0 = impassable, 1 = no effect
-        permanence: 0.95 + Math.random() * 0.05,     // How stable the barrier is
+        permanence: 0.95 + random() * 0.05,     // How stable the barrier is
 
         // Age and dynamics
         formation_tick: state.tick || 0,
@@ -661,7 +684,7 @@ export function checkBarrierCrossing(x1, y1, x2, y2) {
         const crossing = lineSegmentIntersectsBarrier(x1, y1, x2, y2, barrier);
         if (crossing.intersects) {
             // Check if movement is allowed (based on permeability)
-            if (Math.random() > barrier.permeability) {
+            if (random() > barrier.permeability) {
                 return {
                     blocked: true,
                     barrier,
@@ -773,7 +796,7 @@ export function updateBarriers(dt) {
         barrier.age += dt;
 
         // Very rare barrier breakdown (geological time scale)
-        if (Math.random() < 0.00001 * dt) {
+        if (random() < 0.00001 * dt) {
             // Barrier begins to weaken
             barrier.permeability = Math.min(1, barrier.permeability + 0.1);
 
@@ -784,12 +807,12 @@ export function updateBarriers(dt) {
         }
 
         // Rare gap formation (corridor opens)
-        if (Math.random() < 0.00005 * dt && barrier.gaps.length < 3) {
+        if (random() < 0.00005 * dt && barrier.gaps.length < 3) {
             // Random position along barrier
-            const gapPosition = Math.random();
+            const gapPosition = random();
             barrier.gaps.push({
                 position: gapPosition,
-                width: 20 + Math.random() * 30,
+                width: 20 + random() * 30,
                 formation_tick: state.tick
             });
 
@@ -1018,13 +1041,13 @@ function updateWeather(dt) {
 
         // Apply storm damage if applicable
         const weather = CONFIG.WEATHER_TYPES[state.currentWeather];
-        if (weather.damage && Math.random() < weather.damage * 0.01) {
+        if (weather.damage && random() < weather.damage * 0.01) {
             applyWeatherDamage(weather.damage);
         }
     }
 
     // Check for weather change
-    if (state.weatherDuration <= 0 || Math.random() < CONFIG.WEATHER_CHANGE_CHANCE) {
+    if (state.weatherDuration <= 0 || random() < CONFIG.WEATHER_CHANGE_CHANCE) {
         changeWeather();
     }
 }
@@ -1038,10 +1061,10 @@ function changeWeather() {
 
     // Weight selection by season (storms more likely in stormy seasons)
     let newWeather;
-    if (Math.random() < season.storms) {
+    if (random() < season.storms) {
         // Storm-like weather
         const stormyWeather = ['storm', 'rain', 'drought'];
-        newWeather = stormyWeather[Math.floor(Math.random() * stormyWeather.length)];
+        newWeather = stormyWeather[Math.floor(random() * stormyWeather.length)];
     } else {
         // Normal weather distribution
         const weights = {
@@ -1053,7 +1076,7 @@ function changeWeather() {
             bloom: state.currentSeason === 'spring' ? 0.15 : 0.05
         };
 
-        const rand = Math.random();
+        const rand = random();
         let cumulative = 0;
         for (const [type, weight] of Object.entries(weights)) {
             cumulative += weight;
@@ -1076,7 +1099,7 @@ function applyWeatherDamage(damageRate) {
     for (const agent of state.agents) {
         if (!agent.alive) continue;
         // Random agents take damage
-        if (Math.random() < 0.1) {
+        if (random() < 0.1) {
             agent.energy -= damageRate * 10;
         }
     }
@@ -1121,7 +1144,7 @@ function updateTemperature(env, dt) {
     cycleTemp += mods.tempMod;
 
     // Add some noise
-    const noise = (Math.random() - 0.5) * 0.02;
+    const noise = (random() - 0.5) * 0.02;
 
     env.temperature = clamp(cycleTemp + noise, 0, 1);
 }
@@ -1225,7 +1248,7 @@ function updateResourceSpots(env, dt) {
     });
 
     // Random chance to spawn new spot
-    if (Math.random() < CONFIG.RESOURCE_SPOT_SPAWN_CHANCE * dt) {
+    if (random() < CONFIG.RESOURCE_SPOT_SPAWN_CHANCE * dt) {
         spawnResourceSpot(env);
     }
 }
@@ -1235,11 +1258,11 @@ function updateResourceSpots(env, dt) {
  */
 function spawnResourceSpot(env) {
     env.resourceSpots.push({
-        x: Math.random() * env.width,
-        y: Math.random() * env.height,
-        radius: 50 + Math.random() * 100,
-        intensity: 0.5 + Math.random() * 0.5,
-        type: Math.random() < 0.5 ? 'chemical_A' : 'chemical_B'
+        x: random() * env.width,
+        y: random() * env.height,
+        radius: 50 + random() * 100,
+        intensity: 0.5 + random() * 0.5,
+        type: random() < 0.5 ? 'chemical_A' : 'chemical_B'
     });
 }
 

@@ -9,6 +9,7 @@ import { CONFIG } from '../config.js';
 import { state } from '../state.js';
 import { geneticDistance, isSameSpecies } from './genome.js';
 import { numberToColor } from '../utils/math.js';
+import { random } from '../utils/rng.js';
 
 /**
  * Species data structure
@@ -476,8 +477,8 @@ function calculateLocalDiversity(members) {
     if (members.length * (members.length - 1) / 2 > maxPairs) {
         // Random sampling
         for (let p = 0; p < maxPairs; p++) {
-            const i = Math.floor(Math.random() * members.length);
-            let j = Math.floor(Math.random() * members.length);
+            const i = Math.floor(random() * members.length);
+            let j = Math.floor(random() * members.length);
             if (i === j) j = (j + 1) % members.length;
 
             totalDistance += geneticDistance(members[i].genome, members[j].genome);
@@ -514,8 +515,8 @@ export function calculateIsolationByDistance(agents = state.agents) {
     const genDistances = [];
 
     for (let s = 0; s < maxSamples; s++) {
-        const i = Math.floor(Math.random() * living.length);
-        let j = Math.floor(Math.random() * living.length);
+        const i = Math.floor(random() * living.length);
+        let j = Math.floor(random() * living.length);
         if (i === j) continue;
 
         const agentA = living[i];

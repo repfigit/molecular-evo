@@ -4,29 +4,15 @@
  */
 
 import { CONFIG } from './config.js';
-import { state, resetState, updateStats, recordHistory, ageVisualEvents, addAgent, addAgents, entityIndex, updateFrameCache, getAliveAgents, getPopDensity, removeDeadAgents, deadAgentIds } from './state.js';
-import { SpatialHash } from './utils/spatial.js';
+import { state, updateStats, addAgent } from './state.js';
+import { SimulationEngine } from './engine/simEngine.js';
 
 // Core modules
-import { generateRandomGenome, calculateDisplayCost, calculateGRNExpression, applyGRNModulation } from './core/genome.js';
-import { createAgent, updateAgentCenter, getAgentRadius, updatePlasticity, resetBonuses, updateLearning, rememberFood, rememberDanger } from './core/agent.js';
-import { initializePopulation, getPopulationStats } from './core/population.js';
-import { updateSpeciesTracking, getSpeciesColor } from './core/species.js';
+import { generateRandomGenome } from './core/genome.js';
+import { createAgent } from './core/agent.js';
 
-// Systems
-import { initPhysics, updatePhysics, updateSensors } from './systems/physics.js';
-import { initEnvironment, updateEnvironment, processFeeding } from './systems/environment.js';
-import { processEvolution, calculateFitness, getDensityEffects } from './systems/evolution.js';
-import { processCompetition } from './systems/competition.js';
-import { processCooperation } from './systems/cooperation.js';
-import { processSymbiosis } from './systems/symbiosis.js';
-import { processHGT } from './systems/hgt.js';
-import { processViral, initViruses } from './systems/viral.js';
-import { processImmunity } from './systems/immunity.js';
-import { processEvents, getActiveEvents, triggerEvent, EVENT_TYPES, triggerCatastrophe } from './systems/events.js';
-import { initFood, updateFood } from './systems/food.js';
-import { processPredation } from './systems/predation.js';
-import { processCorpses } from './systems/corpse.js';
+// Systems (manual event injection only; tick loop is owned by SimulationEngine)
+import { triggerEvent, EVENT_TYPES, triggerCatastrophe } from './systems/events.js';
 
 // Rendering
 import { createRenderer } from './rendering/renderer.js';
@@ -37,10 +23,11 @@ import * as EvolutionaryViz from './rendering/evolutionaryVisualizationManager.j
 import { initGraphs, updateGraphs } from './ui/graphs.js';
 
 // Performance
-import { perfMonitor, getVisibleEntities, AdaptiveQuality } from './utils/performance.js';
+import { AdaptiveQuality } from './utils/performance.js';
 
 // History and Save/Load
 import { HistoryManager, downloadSaveFile, loadSaveFile, AutoSaveManager } from './utils/history.js';
+import { random } from './utils/rng.js';
 
 /**
  * Main simulation class
@@ -50,7 +37,9 @@ class Simulation {
         this.canvas = null;
         this.ctx = null;
         this.renderer = null;
+        this.engine = null;
         this.spatialHash = null;
+        this.rafId = null;
         this.lastTime = 0;
         this.accumulator = 0;
         this.frameCount = 0;
@@ -58,6 +47,7 @@ class Simulation {
         this.graphRenderers = null;
         this.adaptiveQuality = new AdaptiveQuality();
         this.graphUpdateCounter = 0;
+        this.uiUpdateCounter = 0;
         this.historyManager = new HistoryManager();
         this.autoSaveManager = new AutoSaveManager(5); // Auto-save every 5 minutes
         this.turboMode = false;
@@ -89,23 +79,15 @@ class Simulation {
         // Create renderer
         this.renderer = createRenderer(this.canvas);
 
-        // Initialize spatial hash
-        this.spatialHash = new SpatialHash(CONFIG.SPATIAL_CELL_SIZE);
-
-        // Reset state
-        resetState();
-
-        // Initialize environment
-        initEnvironment();
-
-        // Initialize food system
-        initFood(CONFIG.FOOD_MAX_COUNT / 2);
-
-        // Initialize population with proper agents
-        this.initPopulation();
-
-        // Initialize viruses
-        initViruses(CONFIG.INITIAL_VIRUS_COUNT);
+        // Initialize deterministic headless simulation engine
+        this.engine = new SimulationEngine({
+            seed: CONFIG.DEFAULT_SEED,
+            onHistoryTick: () => {
+                this.historyManager.update();
+            }
+        });
+        this.engine.init();
+        this.spatialHash = this.engine.spatialHash;
 
         // Set up UI event listeners
         this.setupUIListeners();
@@ -116,47 +98,33 @@ class Simulation {
         // Initialize graphs
         this.graphRenderers = initGraphs();
 
-        // Initialize evolutionary visualizations
+        // Initialize evolutionary visualizations (clean microscope view by default)
         EvolutionaryViz.initializeEvolutionaryVisualizations();
-        console.log('Evolutionary visualizations initialized');
 
         // Mark as running
         state.running = true;
         state.paused = true;
 
-        console.log('Simulation initialized');
+        console.log(`Simulation initialized (seed=${this.engine.seed}, agents=${state.agents.length})`);
 
         // Update UI
         this.updateUI();
 
         // Start the loop
-        requestAnimationFrame(this.loop);
+        this.startLoop();
     }
 
     /**
-     * Initialize population with proper genome-based agents
+     * Ensure a single requestAnimationFrame loop is active
      */
-    initPopulation() {
-        // Create agents using proper genome and agent modules
-        const newAgents = initializePopulation(CONFIG.INITIAL_AGENT_COUNT);
-
-        // Clear and rebuild with proper indexing
-        state.agents = [];
-        entityIndex.agents.clear();
-        addAgents(newAgents);
-
-        // Add all agents to spatial hash
-        for (const agent of state.agents) {
-            this.spatialHash.insert(agent);
+    startLoop() {
+        if (this.rafId !== null) {
+            cancelAnimationFrame(this.rafId);
+            this.rafId = null;
         }
-
-        // Update species tracking
-        updateSpeciesTracking(state.agents);
-
-        // Update statistics
-        updateStats();
-
-        console.log(`Initialized ${state.agents.length} agents`);
+        state.running = true;
+        this.lastTime = performance.now();
+        this.rafId = requestAnimationFrame(this.loop);
     }
 
     /**
@@ -238,179 +206,22 @@ class Simulation {
         }
 
         // Continue loop
-        requestAnimationFrame(this.loop);
+        this.rafId = requestAnimationFrame(this.loop);
     }
 
     /**
-     * Update simulation state
+     * Update simulation state (delegates deterministic core step to SimulationEngine)
      */
     update(dt) {
-        const startTime = performance.now();
+        this.engine.step(dt);
 
-        state.tick++;
-        state.deltaTime = dt;
-
-        // === CRITICAL OPTIMIZATION: Cache alive agents ONCE per update ===
-        // This eliminates 8+ redundant filter operations per frame
-        updateFrameCache();
-        const aliveAgents = getAliveAgents();
-        const popDensity = getPopDensity();
-
-        // Cache density effects ONCE (used by multiple agents)
-        const densityEffects = getDensityEffects();
-
-        // Cache environment temperature
-        const envTemp = state.environment ? state.environment.temperature : 0.5;
-
-        // Pre-calculate temperature stress factor (same for all agents)
-        let tempStressFactor = 1.0;
-        if (state.environment) {
-            const optimalTemp = 0.5;
-            const tempDiff = Math.abs(state.environment.temperature - optimalTemp);
-            tempStressFactor = 1 + (tempDiff * 2);
-        }
-
-        // Update environment system
-        updateEnvironment(dt);
-
-        // Update food system
-        updateFood(dt);
-
-        // Update physics using the physics system (only alive agents)
-        updatePhysics(aliveAgents, dt);
-
-        // Should we update GRN this tick? (every 5 ticks to reduce CPU load)
-        const updateGRN = (state.tick % 5 === 0);
-
-        // Process feeding for all alive agents (using cached list)
-        for (const agent of aliveAgents) {
-            // Reset temporary bonuses each tick
-            resetBonuses(agent);
-
-            // Update phenotypic plasticity (temperature acclimation, metabolic adjustment)
-            updatePlasticity(agent, envTemp, dt);
-
-            // Update behavioral learning (memory decay, learning costs)
-            updateLearning(agent, dt, state.tick);
-
-            // Update Gene Regulatory Network expression (reduced frequency for performance)
-            if (updateGRN) {
-                const grnExpression = calculateGRNExpression(agent, state.environment, popDensity);
-                applyGRNModulation(agent, grnExpression);
-            }
-
-            processFeeding(agent, dt);
-
-            // Age agents
-            agent.age++;
-
-            // Apply base metabolism cost, increased by temperature and density stress
-            const plasticityMod = agent.plasticity ? agent.plasticity.metabolic_upregulation : 1.0;
-            const grnMetaMod = agent.grn_metabolism_modifier || 1.0;
-            let metabolismCost = CONFIG.BASE_METABOLISM_COST * plasticityMod * grnMetaMod * dt;
-
-            // Apply cached temperature stress factor
-            metabolismCost *= tempStressFactor;
-
-            // Apply cached density effects (no recalculation per agent)
-            metabolismCost *= densityEffects.metabolismMultiplier;
-
-            agent.energy -= metabolismCost;
-
-            // SEXUAL SELECTION: Costly signaling (Zahavian handicap principle)
-            const displayCost = calculateDisplayCost(agent, dt);
-            agent.energy -= displayCost;
-
-            // Update fitness periodically
-            if (state.tick % 100 === 0) {
-                calculateFitness(agent);
-            }
-        }
-
-        // Process evolution (reproduction, death)
-        processEvolution(dt);
-
-        // Update spatial hash with alive agents only
-        this.spatialHash.updateAll(aliveAgents);
-
-        // Process social systems (if enabled) - use cached alive agents
-        if (CONFIG.ENABLE_COMPETITION) {
-            processCompetition(aliveAgents, this.spatialHash, dt);
-        }
-        if (CONFIG.ENABLE_COOPERATION) {
-            processCooperation(aliveAgents, this.spatialHash, dt);
-        }
-        if (CONFIG.ENABLE_SYMBIOSIS) {
-            processSymbiosis(aliveAgents, this.spatialHash, dt);
-        }
-
-        // Process predation and scavenging (if enabled)
-        if (CONFIG.ENABLE_PREDATION) {
-            processPredation(aliveAgents, this.spatialHash, dt);
-            processCorpses(aliveAgents, this.spatialHash, dt);
-        }
-
-        // Process HGT (if enabled)
-        if (CONFIG.ENABLE_HGT) {
-            processHGT(aliveAgents, this.spatialHash, dt);
-        }
-
-        // Process viral system (if enabled)
-        if (CONFIG.ENABLE_VIRUSES) {
-            processViral(aliveAgents, this.spatialHash, dt);
-        }
-
-        // Process immunity (if enabled)
-        if (CONFIG.ENABLE_IMMUNITY) {
-            processImmunity(aliveAgents, dt);
-        }
-
-        // Process random events and catastrophes (if enabled)
-        if (CONFIG.ENABLE_CATASTROPHES) {
-            processEvents(dt);
-        }
-
-        // Remove dead agents periodically using optimized Set-based cleanup
-        // Uses swap-and-pop (O(1) per removal) instead of filter (O(n))
-        if (state.tick % 50 === 0) {
-            removeDeadAgents();
-        }
-
-        // Update sensors for alive agents with sensors
-        for (const agent of aliveAgents) {
-            if (agent.body.sensors.length > 0) {
-                const nearbyAgents = this.spatialHash.query(
-                    agent.position.x, agent.position.y, 100
-                );
-                updateSensors(agent, state.environment, nearbyAgents);
-            }
-        }
-
-        // Age visual events
-        ageVisualEvents();
-
-        // Update evolutionary visualizations
+        // Update evolutionary visualizations (canvas-only overlays)
         EvolutionaryViz.updateEvolutionaryVisualizations();
-
-        // Record history periodically
-        if (state.tick % 100 === 0) {
-            updateStats();
-            recordHistory();
-            this.historyManager.update();
-        }
 
         // Check for auto-save
         if (this.autoSaveManager.checkAutoSave()) {
             this.autoSaveManager.performAutoSave();
         }
-
-        // Update generation counter
-        if (state.tick % CONFIG.TICKS_PER_GENERATION === 0) {
-            state.generation++;
-            document.getElementById('generation-count').textContent = state.generation;
-        }
-
-        state.systemsTime = performance.now() - startTime;
     }
 
     /**
@@ -420,17 +231,21 @@ class Simulation {
         // Use the renderer module
         this.renderer.render();
 
-        // Render evolutionary visualizations (after main render, before UI)
-        // Apply camera transform for world-space rendering
-        this.ctx.save();
-        this.renderer.applyCameraTransform(this.ctx);
+        // Render world-space evolutionary overlays (applyCameraTransform already calls ctx.save())
+        this.renderer.applyCameraTransform();
         EvolutionaryViz.renderEvolutionaryVisualizations(this.ctx);
         this.ctx.restore();
 
-        // Update UI if needed
-        if (state.tick % 30 === 0) {
+        // Render screen-space evolutionary HUD outside camera transform
+        EvolutionaryViz.renderEvolutionaryHUD(this.ctx);
+
+        // Update live Status/Environment/Population UI smoothly (~4x/sec at 60fps)
+        this.uiUpdateCounter++;
+        const uiInterval = this.turboMode ? 2 : 15;
+        if (this.uiUpdateCounter >= uiInterval) {
+            this.uiUpdateCounter = 0;
+            this.updateUI();
             this.updateSelectedPanel();
-            this.updateSeasonWeatherDisplay();
         }
 
         // Update graphs periodically (less often in turbo mode)
@@ -459,6 +274,7 @@ class Simulation {
             if (state.paused) {
                 this.update(CONFIG.DT);
                 this.render();
+                this.updateUI();
             }
         });
 
@@ -771,8 +587,8 @@ class Simulation {
             const genome = generateRandomGenome();
             const agent = createAgent(genome, {
                 position: {
-                    x: Math.random() * CONFIG.WORLD_WIDTH,
-                    y: Math.random() * CONFIG.WORLD_HEIGHT
+                    x: random() * CONFIG.WORLD_WIDTH,
+                    y: random() * CONFIG.WORLD_HEIGHT
                 }
             });
             addAgent(agent);  // Use indexed helper for O(1) lookups
@@ -851,7 +667,7 @@ class Simulation {
                     break;
                 case 'Equal':
                 case 'NumpadAdd':
-                    state.speed = Math.min(4, state.speed + 0.25);
+                    state.speed = Math.min(CONFIG.SIM_MAX_SPEED, state.speed + 0.25);
                     document.getElementById('speed-slider').value = state.speed;
                     document.getElementById('speed-value').textContent = state.speed + 'x';
                     break;
@@ -1010,6 +826,15 @@ class Simulation {
             state.environment?.viscosity.toFixed(2) || '0.00';
         document.getElementById('gauge-viscosity').style.width =
             (state.environment?.viscosity * 100 || 30) + '%';
+
+        const resEl = document.getElementById('value-resources');
+        const resGauge = document.getElementById('gauge-resources');
+        if (resEl) {
+            resEl.textContent = Math.round(state.stats.totalResources || 0);
+        }
+        if (resGauge) {
+            resGauge.style.width = Math.round((state.stats.resourceFillRatio || 0) * 100) + '%';
+        }
 
         // Population panel
         document.getElementById('value-total-agents').textContent = state.stats.totalAgents;
@@ -1316,25 +1141,26 @@ class Simulation {
     }
 
     /**
-     * Reset simulation
+     * Reset simulation (preserves active rAF loop so canvas & controls stay live)
      */
-    reset() {
+    reset(options = {}) {
+        this.engine.reset(options);
+        this.spatialHash = this.engine.spatialHash;
+        this.historyManager.clear();
+        this.accumulator = 0;
+
+        // Keep simulation paused after reset, while ensuring the render loop stays alive
         state.paused = true;
         this.updatePlayPauseButton();
-
-        this.spatialHash.clear();
-        resetState();
-
-        initEnvironment();
-        initFood(CONFIG.FOOD_MAX_COUNT / 2);
-        this.initPopulation();
-        initViruses(CONFIG.INITIAL_VIRUS_COUNT);
 
         // Reset evolutionary visualizations
         EvolutionaryViz.resetEvolutionaryVisualizations();
         EvolutionaryViz.initializeEvolutionaryVisualizations();
 
         this.updateUI();
+        this.updateSelectedPanel();
+        updateGraphs(this.graphRenderers);
+        this.startLoop();
     }
 
     /**
@@ -1365,9 +1191,18 @@ class Simulation {
 
             // Load the save file
             await loadSaveFile(file, this.spatialHash);
+            this.engine.seed = state.seed;
+            this.accumulator = 0;
 
-            // Update UI
+            // Keep paused after load, ensure render loop stays alive
+            state.paused = true;
+            this.updatePlayPauseButton();
+
+            // Update UI & graphs
             this.updateUI();
+            this.updateSelectedPanel();
+            updateGraphs(this.graphRenderers);
+            this.startLoop();
             this.showToast(`Loaded: Gen ${state.generation}, Tick ${state.tick}`);
 
             console.log('State loaded successfully');

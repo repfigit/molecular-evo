@@ -2,6 +2,7 @@
  * Math utilities for the Molecular Evolution Simulator
  * Vector operations, random functions, and common math helpers
  */
+import { random } from './rng.js';
 
 // === VECTOR OPERATIONS ===
 
@@ -294,21 +295,21 @@ export function radToDeg(radians) {
  * Random float in range [min, max)
  */
 export function randomRange(min, max) {
-    return min + Math.random() * (max - min);
+    return min + random() * (max - min);
 }
 
 /**
  * Random integer in range [min, max]
  */
 export function randomInt(min, max) {
-    return Math.floor(min + Math.random() * (max - min + 1));
+    return Math.floor(min + random() * (max - min + 1));
 }
 
 /**
  * Random boolean with given probability of true
  */
 export function randomBool(probability = 0.5) {
-    return Math.random() < probability;
+    return random() < probability;
 }
 
 /**
@@ -316,14 +317,14 @@ export function randomBool(probability = 0.5) {
  */
 export function randomChoice(array) {
     if (array.length === 0) return undefined;
-    return array[Math.floor(Math.random() * array.length)];
+    return array[Math.floor(random() * array.length)];
 }
 
 /**
  * Random sample of n elements from array (no duplicates)
  */
 export function randomSample(array, n) {
-    const shuffled = [...array].sort(() => Math.random() - 0.5);
+    const shuffled = [...array].sort(() => random() - 0.5);
     return shuffled.slice(0, Math.min(n, array.length));
 }
 
@@ -337,11 +338,11 @@ export function weightedRandomChoice(items, getWeight = (item) => item.weight ||
     const totalWeight = items.reduce((sum, item) => sum + getWeight(item), 0);
     if (totalWeight === 0) return randomChoice(items);
 
-    let random = Math.random() * totalWeight;
+    let roll = random() * totalWeight;
 
     for (const item of items) {
-        random -= getWeight(item);
-        if (random <= 0) return item;
+        roll -= getWeight(item);
+        if (roll <= 0) return item;
     }
 
     return items[items.length - 1];
@@ -352,7 +353,7 @@ export function weightedRandomChoice(items, getWeight = (item) => item.weight ||
  */
 export function shuffle(array) {
     for (let i = array.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
+        const j = Math.floor(random() * (i + 1));
         [array[i], array[j]] = [array[j], array[i]];
     }
     return array;
@@ -362,7 +363,7 @@ export function shuffle(array) {
  * Random unit vector (direction)
  */
 export function randomDirection() {
-    const angle = Math.random() * Math.PI * 2;
+    const angle = random() * Math.PI * 2;
     return { x: Math.cos(angle), y: Math.sin(angle) };
 }
 
@@ -370,8 +371,8 @@ export function randomDirection() {
  * Random point within a circle
  */
 export function randomInCircle(radius = 1) {
-    const r = Math.sqrt(Math.random()) * radius;
-    const angle = Math.random() * Math.PI * 2;
+    const r = Math.sqrt(random()) * radius;
+    const angle = random() * Math.PI * 2;
     return { x: r * Math.cos(angle), y: r * Math.sin(angle) };
 }
 
@@ -380,8 +381,8 @@ export function randomInCircle(radius = 1) {
  */
 export function randomInRect(width, height, offsetX = 0, offsetY = 0) {
     return {
-        x: offsetX + Math.random() * width,
-        y: offsetY + Math.random() * height
+        x: offsetX + random() * width,
+        y: offsetY + random() * height
     };
 }
 
@@ -391,8 +392,8 @@ export function randomInRect(width, height, offsetX = 0, offsetY = 0) {
  */
 export function randomGaussian() {
     let u = 0, v = 0;
-    while (u === 0) u = Math.random();
-    while (v === 0) v = Math.random();
+    while (u === 0) u = random();
+    while (v === 0) v = random();
     return Math.sqrt(-2.0 * Math.log(u)) * Math.cos(2.0 * Math.PI * v);
 }
 
@@ -401,8 +402,8 @@ export function randomGaussian() {
  */
 export function jitter(position, amount) {
     return {
-        x: position.x + (Math.random() - 0.5) * 2 * amount,
-        y: position.y + (Math.random() - 0.5) * 2 * amount
+        x: position.x + (random() - 0.5) * 2 * amount,
+        y: position.y + (random() - 0.5) * 2 * amount
     };
 }
 
@@ -413,7 +414,7 @@ export function jitter(position, amount) {
  */
 export function generateUUID() {
     return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
-        const r = Math.random() * 16 | 0;
+        const r = random() * 16 | 0;
         const v = c === 'x' ? r : (r & 0x3 | 0x8);
         return v.toString(16);
     });
@@ -423,7 +424,7 @@ export function generateUUID() {
  * Generate a short ID (8 characters)
  */
 export function generateShortId() {
-    return Math.random().toString(36).substring(2, 10);
+    return random().toString(36).substring(2, 10);
 }
 
 // === ARRAY UTILITIES ===
