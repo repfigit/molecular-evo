@@ -169,6 +169,9 @@ export function buildBody(genome, worldPosition) {
         rest_length: geneLink.rest_length,
         stiffness: geneLink.stiffness,
         damping: geneLink.damping,
+        // Hydrodynamic slender-body fin drag & directional ciliary asymmetry
+        fin_drag: geneLink.fin_drag ?? 0.2,
+        drag_asymmetry: geneLink.drag_asymmetry ?? 0.0,
         // Current target length (modified by motors)
         target_length: geneLink.rest_length,
         // Does this link have a motor?
@@ -188,7 +191,7 @@ export function buildBody(genome, worldPosition) {
         current_phase: geneMotor.phase_offset
     }));
 
-    // Clone sensors with runtime state
+    // Clone sensors with runtime state (scalar value + unit direction vector)
     const sensors = genome.sensors.map(geneSensor => ({
         id: geneSensor.id,
         type: geneSensor.type,
@@ -197,7 +200,9 @@ export function buildBody(genome, worldPosition) {
         target: geneSensor.target,
         output_gain: geneSensor.output_gain,
         // Runtime state
-        current_value: 0
+        current_value: 0,
+        dir_x: 0,
+        dir_y: 0
     }));
 
     return {

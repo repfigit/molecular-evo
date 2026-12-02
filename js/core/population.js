@@ -6,17 +6,36 @@
 
 import { CONFIG } from '../config.js';
 import { state } from '../state.js';
-import { generateRandomGenome } from './genome.js';
+import { generateRandomGenome, generatePrimordialGenome } from './genome.js';
+import { createPlasmid, PLASMID_TYPES } from './plasmid.js';
 import { createAgent, shouldDie, killAgent, serializeAgent, deserializeAgent } from './agent.js';
+import { random } from '../utils/rng.js';
 
 /**
- * Initialize population with random agents
+ * Initialize population with primordial lower-order proto-cells (default)
+ * or fully randomized genomes when options.primordial === false.
  */
-export function initializePopulation(count = CONFIG.INITIAL_AGENT_COUNT) {
+export function initializePopulation(count = CONFIG.INITIAL_AGENT_COUNT, options = {}) {
+    const usePrimordial = options.primordial !== false;
+    const plasmidSeedRate = options.plasmidSeedRate ?? 0.18;
+    const founderClades = options.founderClades || [101, 202, 303];
     const agents = [];
 
     for (let i = 0; i < count; i++) {
-        const genome = generateRandomGenome();
+        const genome = usePrimordial
+            ? generatePrimordialGenome({
+                founderClades,
+                species_marker: founderClades[i % founderClades.length]
+            })
+            : generateRandomGenome();
+
+        // Seed a small fraction of ancestral mobile plasmids so HGT has real genetic cargo
+        if (random() < plasmidSeedRate) {
+            const seedTypes = [PLASMID_TYPES.CONJUGATIVE, PLASMID_TYPES.METABOLIC, PLASMID_TYPES.RESISTANCE, PLASMID_TYPES.MOTOR];
+            const pType = seedTypes[Math.floor(random() * seedTypes.length)];
+            genome.hgt.plasmids.push(createPlasmid({ type: pType, origin: 'primordial' }));
+        }
+
         const agent = createAgent(genome);
         agents.push(agent);
     }

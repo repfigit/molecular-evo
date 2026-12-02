@@ -19,6 +19,14 @@ const recentInteractions = [];
 const MAX_INTERACTION_HISTORY = 500;
 
 /**
+ * Reset coevolution module state for deterministic resets
+ */
+export function resetCoevolution() {
+    coevolutionaryPressure.clear();
+    recentInteractions.length = 0;
+}
+
+/**
  * Record a successful antagonistic interaction
  * This increases selection pressure on the victim species
  */

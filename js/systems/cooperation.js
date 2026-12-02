@@ -15,6 +15,7 @@ import { state, logEvent } from '../state.js';
 import { vec, distance, normalize, scale, add } from '../utils/math.js';
 import { isSameSpecies, geneticDistance } from '../core/genome.js';
 import { calculateRelatedness, shouldActAltruistically } from '../core/agent.js';
+import { applyImpulseToAgent } from './physics.js';
 import { random } from '../utils/rng.js';
 
 // Track cooperation history between agent pairs for cheater detection
@@ -614,27 +615,31 @@ function processCoordinatedMovement(dt) {
         const avgVelX = (agent_a.velocity.x + agent_b.velocity.x) / 2;
         const avgVelY = (agent_a.velocity.y + agent_b.velocity.y) / 2;
 
-        // Blend velocities based on link strength
-        const blendFactor = link.strength * CONFIG.COOPERATION_SPEED_BONUS * dt;
+        // Blend velocities based on link strength via soft-body impulses
+        const blendFactor = Math.min(0.25, link.strength * CONFIG.COOPERATION_SPEED_BONUS * dt * 8);
+        applyImpulseToAgent(
+            agent_a,
+            (avgVelX - agent_a.velocity.x) * blendFactor,
+            (avgVelY - agent_a.velocity.y) * blendFactor
+        );
+        applyImpulseToAgent(
+            agent_b,
+            (avgVelX - agent_b.velocity.x) * blendFactor,
+            (avgVelY - agent_b.velocity.y) * blendFactor
+        );
 
-        agent_a.velocity.x += (avgVelX - agent_a.velocity.x) * blendFactor;
-        agent_a.velocity.y += (avgVelY - agent_a.velocity.y) * blendFactor;
-
-        agent_b.velocity.x += (avgVelX - agent_b.velocity.x) * blendFactor;
-        agent_b.velocity.y += (avgVelY - agent_b.velocity.y) * blendFactor;
-
-        // Apply slight attraction to keep together
+        // Apply elastic cohesion impulse to keep cooperative colony together
         const dist = distance(agent_a.position, agent_b.position);
         if (dist > CONFIG.COOPERATION_RANGE * 0.5) {
             const dx = agent_b.position.x - agent_a.position.x;
             const dy = agent_b.position.y - agent_a.position.y;
             const len = dist || 1;
 
-            const attraction = link.strength * 0.1 * dt;
-            agent_a.velocity.x += (dx / len) * attraction;
-            agent_a.velocity.y += (dy / len) * attraction;
-            agent_b.velocity.x -= (dx / len) * attraction;
-            agent_b.velocity.y -= (dy / len) * attraction;
+            const attraction = Math.min(2.5, link.strength * 0.8 * dt * 10);
+            const ix = (dx / len) * attraction;
+            const iy = (dy / len) * attraction;
+            applyImpulseToAgent(agent_a, ix, iy);
+            applyImpulseToAgent(agent_b, -ix, -iy);
         }
     }
 }

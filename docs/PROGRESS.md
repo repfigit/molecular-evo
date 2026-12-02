@@ -241,6 +241,18 @@ molecular-evolution/
 - **Lossless Save/Load v2.0.0:** Upgraded `js/utils/history.js` to preserve food, hotspots, corpses, seasons/weather, zones/barriers, `RingBuffer`/`Map` agent state, exact body physics, and RNG state for bit-exact post-load continuation.
 - **Automated Verification:** Added zero-dependency `package.json`, `scripts/check-syntax.js`, `tests/*.test.js` (`node --test`), and headless Chrome CDP `scripts/browser-smoke.js`.
 
+### Sprint 2 — Anisotropic Hydrodynamics, Sensorimotor Control & Closed-Loop Molecular Ecology ✅
+- **Physically Grounded Fluid Motility (`js/systems/physics.js`):** Replaced isotropic mass-proportional drag (which violated Purcell's Scallop Theorem) with slender-body anisotropic link drag (`c_normal > c_tangent`), evolvable `fin_drag` & `drag_asymmetry`, surface-area + quadratic node drag, and zero-allocation scalar inner loops. Verified passive 0-motor blobs stay stationary (`< 3 px`), while bilateral swimmers cruise `185 px` in 500 ticks.
+- **Closed-Loop Sensorimotor Steering & Quorum Sensing (`js/systems/physics.js`, `js/systems/environment.js`):** Fixed broken `chemical` gradient lookup, added a diffusing `Float32Array` pheromone `signalGrid`, and wired directional vectors from all 7 sensor types into motor kinesis & chemotactic steering.
+- **Primordial-to-Complex Emergence (`js/core/genome.js`, `js/core/population.js`, `js/engine/simEngine.js`):** Added `generatePrimordialGenome()` (3-node lower-order proto-cells, 0 sensors, 0 CRISPR memories, 3 founder clades, seeded ancestral plasmids) plus `computeOrderMetrics()` tracking structural complexity, sensor-motor coupling, motility, trophic entropy, immunity, and composite `orderIndex` (climbing ~3× over 5,000 ticks).
+- **Revived & Wired All Dormant Biology:**
+  - Fixed newborn teleportation bug in `asexualReproduction` & `sexualReproduction` so kin colonies and spatial clades emerge naturally.
+  - Fixed `virus.js` missing `state` import (hidden since day 1), fixed `viral.js` `dt` scaling & `MAX_VIRUSES` burst cap, and connected `viral.js` ↔ 4-layer `immunity.js` (`checkImmunity`, `formCRISPRMemoryFromEncounter`, `inheritImmunity`).
+  - Wired `releaseDNAFragments` on death + calibrated `hgt.js` conjugation & free-DNA transformation.
+  - Fixed `symbiosis.js` schema mismatch (`symbiosis.willingness`, clade check, `applyImpulseToAgent` tethering) and `cooperation.js` / `predation.js` soft-body impulses.
+  - Wired previously orphaned `metapopulation.js`, `coevolution.js` (Red Queen sex bonus), `epistasis.js`, `population-genetics.js`, `immunityRenderer.js`, and `plasmidRenderer.js`; pruned dead legacy UI stubs (`controls.js`, `panels.js`).
+- **Verification:** Added `tests/physics-motility.test.js` and `tests/emergence-ecology.test.js` (12/12 passing + headless Chrome smoke test passing).
+
 ---
 
 ## Keyboard Shortcuts

@@ -379,9 +379,9 @@ function tryFormMemory(agent) {
 
     const infection = agent.infection;
 
-    // Only form memory if survived long enough
+    // Only form memory if survived long enough to sample viral spacer
     const infectionDuration = state.tick - infection.start_tick;
-    if (infectionDuration < 50) return;
+    if (infectionDuration < 12) return;
 
     // Check if already have memory for this virus
     const existingMemory = crispr.memory?.find(
@@ -429,11 +429,63 @@ function tryFormMemory(agent) {
     };
 
     crispr.memory.push(memory);
+    if (agent.genome.viral) {
+        agent.genome.viral.crispr_memory = crispr.memory;
+    }
 
     logEvent('crispr_memory_formed', {
         agent: agent.id,
         virusGenome: infection.virus_genome_id
     });
+}
+
+/**
+ * Acquire a CRISPR spacer directly when innate/MHC immunity neutralizes a virus
+ * (models Cas1-Cas2 spacer acquisition from degraded viral fragments).
+ */
+export function formCRISPRMemoryFromEncounter(agent, virus) {
+    const crispr = agent.genome.crispr;
+    if (!crispr || !crispr.active || !virus?.genome) return false;
+
+    crispr.memory = crispr.memory || [];
+    const existing = crispr.memory.find(m => m.virus_genome_id === virus.genome.id);
+    if (existing) {
+        existing.strength = Math.min(1, existing.strength + CONFIG.AFFINITY_MATURATION_RATE);
+        existing.affinity = Math.min(1, (existing.affinity || 0.5) + 0.04);
+        existing.encounters++;
+        return true;
+    }
+
+    if (random() > Math.max(0.25, (crispr.efficiency || 0.5) * CONFIG.CRISPR_MEMORY_FORMATION_RATE * 1.5)) {
+        return false;
+    }
+
+    if (crispr.memory.length >= CONFIG.CRISPR_MEMORY_SLOTS) {
+        crispr.memory.sort((a, b) => (a.strength * (a.affinity || 0.5)) - (b.strength * (b.affinity || 0.5)));
+        crispr.memory.shift();
+    }
+
+    crispr.memory.push({
+        id: generateUUID(),
+        virus_genome_id: virus.genome.id,
+        virus_marker: virus.genome.surface_markers?.[0] || virus.genome.id,
+        formed_tick: state.tick,
+        strength: 0.55 + random() * 0.25,
+        affinity: 0.4 + random() * 0.2,
+        age: 0,
+        encounters: 1
+    });
+
+    if (agent.genome.viral) {
+        agent.genome.viral.crispr_memory = crispr.memory;
+    }
+
+    logEvent('crispr_memory_formed', {
+        agent: agent.id,
+        virusGenome: virus.genome.id,
+        source: 'encounter'
+    });
+    return true;
 }
 
 /**

@@ -20,6 +20,8 @@ import {
     VIRUS_STAGES
 } from '../core/virus.js';
 import { releaseDNAFragments } from './hgt.js';
+import { checkImmunity, formCRISPRMemoryFromEncounter } from './immunity.js';
+import { onParasiteEvent } from './coevolution.js';
 import { random } from '../utils/rng.js';
 
 /**
@@ -73,24 +75,28 @@ function updateAttachedViruses(agents) {
  * Update free viruses (movement and decay)
  */
 function updateFreeViruses(dt) {
-    for (const virus of state.viruses) {
+    const diffScale = CONFIG.VIRUS_DIFFUSION_RATE * 22 * dt;
+    const stepScale = dt * 16;
+
+    for (let i = 0; i < state.viruses.length; i++) {
+        const virus = state.viruses[i];
         if (virus.stage !== VIRUS_STAGES.FREE) continue;
 
-        // Age and decay
-        virus.age += dt;
-        virus.lifespan -= dt;
+        // Age and realistic extracellular decay
+        virus.age += 1;
+        virus.lifespan -= 0.4;
 
-        // Brownian motion / diffusion
-        virus.velocity.x += (random() - 0.5) * CONFIG.VIRUS_DIFFUSION_RATE * dt;
-        virus.velocity.y += (random() - 0.5) * CONFIG.VIRUS_DIFFUSION_RATE * dt;
+        // Brownian diffusion
+        virus.velocity.x += (random() - 0.5) * diffScale;
+        virus.velocity.y += (random() - 0.5) * diffScale;
 
-        // Damping
-        virus.velocity.x *= 0.98;
-        virus.velocity.y *= 0.98;
+        // Fluid damping
+        virus.velocity.x *= 0.94;
+        virus.velocity.y *= 0.94;
 
         // Update position
-        virus.position.x += virus.velocity.x * dt;
-        virus.position.y += virus.velocity.y * dt;
+        virus.position.x += virus.velocity.x * stepScale;
+        virus.position.y += virus.velocity.y * stepScale;
 
         // Boundary wrap/bounce
         if (virus.position.x < 0) {
@@ -147,29 +153,41 @@ function processInfections(agents, spatialHash, dt) {
  * Attempt to infect a host
  */
 function attemptInfection(virus, host, dt) {
-    // Move toward host
+    // Chemotactic / electrostatic drift toward susceptible host receptor
     const dx = host.position.x - virus.position.x;
     const dy = host.position.y - virus.position.y;
     const dist = Math.sqrt(dx * dx + dy * dy) || 1;
 
-    virus.velocity.x += (dx / dist) * CONFIG.VIRUS_HOST_ATTRACTION * dt;
-    virus.velocity.y += (dy / dist) * CONFIG.VIRUS_HOST_ATTRACTION * dt;
+    virus.velocity.x += (dx / dist) * CONFIG.VIRUS_HOST_ATTRACTION * 30 * dt;
+    virus.velocity.y += (dy / dist) * CONFIG.VIRUS_HOST_ATTRACTION * 30 * dt;
 
     // Check if close enough to attach
-    if (dist < CONFIG.VIRUS_ATTACHMENT_RANGE) {
-        // Check CRISPR immunity
-        if (checkCRISPRImmunity(host, virus)) {
-            // Virus destroyed by immunity
+    const attachRange = Math.max(CONFIG.VIRUS_ATTACHMENT_RANGE, 10);
+    if (dist < attachRange) {
+        // Multi-layered host immunity check (maternal -> innate -> MHC -> CRISPR)
+        const immuneResult = CONFIG.ENABLE_IMMUNITY ? checkImmunity(host, virus) : { immune: false };
+        if (immuneResult.immune || checkCRISPRImmunity(host, virus)) {
+            // Virus neutralized by host immunity! Record CRISPR spacer if innate/MHC cleared it
+            if (CONFIG.ENABLE_IMMUNITY && immuneResult.layer !== 'adaptive') {
+                formCRISPRMemoryFromEncounter(host, virus);
+            }
             virus.lifespan = 0;
             logEvent('crispr_defense', {
                 host: host.id,
-                virus: virus.id
+                virus: virus.id,
+                layer: immuneResult.layer || 'crispr'
             });
             return;
         }
 
-        // Begin infection
+        // Begin infection & notify Red Queen coevolution tracker
         startInfection(virus, host);
+        onParasiteEvent(host.genome.species_marker, virus.genome.id, 0.8);
+
+        // Process viral transduction cargo if virus carries packaged host genes
+        if (virus.cargo) {
+            processTransduction(virus, host);
+        }
     }
 }
 
@@ -245,8 +263,8 @@ function updateInfection(host, virus, dt) {
 
     switch (infection.stage) {
         case 'attached':
-            // Progress injection
-            infection.progress += virus.genome.injection_speed * dt;
+            // Progress injection (completes in ~15-30 ticks)
+            infection.progress += virus.genome.injection_speed * dt * 3.5;
             if (infection.progress >= 1) {
                 infection.stage = 'injected';
                 infection.progress = 0;
@@ -280,11 +298,11 @@ function processLyticCycle(host, virus, dt) {
     const infection = host.infection;
 
     // Drain host energy for replication
-    const drainRate = CONFIG.LYTIC_ENERGY_DRAIN * dt;
+    const drainRate = CONFIG.LYTIC_ENERGY_DRAIN * dt * 2.5;
     host.energy -= drainRate;
 
-    // Progress replication
-    infection.progress += virus.genome.replication_rate * dt * 0.1;
+    // Progress replication (bursts in ~50-100 ticks so hosts can form CRISPR memory or lyse)
+    infection.progress += virus.genome.replication_rate * dt * 1.4;
 
     // Check if ready to burst
     if (infection.progress >= 1) {
@@ -332,8 +350,10 @@ function burstHost(host, virus) {
     const burstCount = virus.genome.burst_size;
     const pos = { x: host.position.x, y: host.position.y };
 
-    // Release new viruses
-    for (let i = 0; i < burstCount; i++) {
+    // Release new viruses (respect CONFIG.MAX_VIRUSES cap to keep epidemics ecologically bounded & fast)
+    const maxNew = Math.max(0, CONFIG.MAX_VIRUSES - state.viruses.length);
+    const actualBurst = Math.min(burstCount, maxNew);
+    for (let i = 0; i < actualBurst; i++) {
         const newVirus = cloneVirus(virus);
         newVirus.position.x = pos.x + (random() - 0.5) * 30;
         newVirus.position.y = pos.y + (random() - 0.5) * 30;
@@ -439,9 +459,11 @@ export function processTransduction(virus, newHost) {
             newHost.genome.social.cooperation_willingness = Math.min(1,
                 (newHost.genome.social.cooperation_willingness + genes.cooperation) / 2
             );
-            newHost.genome.social.aggression = Math.min(1,
-                (newHost.genome.social.aggression + genes.aggression) / 2
-            );
+            if (newHost.genome.social.competition) {
+                newHost.genome.social.competition.aggression = Math.min(1,
+                    ((newHost.genome.social.competition.aggression || 0.3) + (genes.aggression || 0.3)) / 2
+                );
+            }
             break;
 
         case 'motor':
@@ -474,8 +496,9 @@ export function processTransduction(virus, newHost) {
  * Spawn new viruses randomly
  */
 function spawnNewViruses(dt) {
-    if (random() > CONFIG.VIRUS_SPAWN_RATE * dt) return;
     if (state.viruses.length >= CONFIG.MAX_VIRUSES) return;
+    const rateBoost = state.viruses.length < 8 ? 18 : 4;
+    if (random() > CONFIG.VIRUS_SPAWN_RATE * dt * rateBoost) return;
 
     const virus = createVirus({
         position: {

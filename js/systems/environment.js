@@ -54,7 +54,9 @@ export function createEnvironment() {
         generation: 0,
         current: { x: 0, y: 0 },  // Global current/flow
         toxicZones: [],
-        resourceSpots: []
+        resourceSpots: [],
+        signalGrid: new Float32Array(rows * cols),
+        signalScratch: new Float32Array(rows * cols)
     };
 }
 
@@ -999,6 +1001,11 @@ export function updateEnvironment(dt) {
     // Update current
     updateCurrent(env, dt);
 
+    // Diffuse & decay chemical quorum-sensing signal field (every 4 ticks for speed)
+    if (env.time % 4 === 0) {
+        updateSignalField(env, dt * 4);
+    }
+
     // Update geographical barriers (allopatric speciation)
     updateBarriers(dt);
 
@@ -1358,6 +1365,86 @@ export function getGradient(position, resourceType) {
         x: strength > 0 ? gx / strength : 0,
         y: strength > 0 ? gy / strength : 0,
         strength: centerValue
+    };
+}
+
+/**
+ * Emit a quorum-sensing / pheromone signal into the environment grid
+ */
+export function emitSignal(x, y, amount) {
+    const env = state.environment;
+    if (!env || amount <= 0) return;
+    if (!env.signalGrid) {
+        env.signalGrid = new Float32Array(env.rows * env.cols);
+        env.signalScratch = new Float32Array(env.rows * env.cols);
+    }
+    const cx = Math.floor(x / env.cellSize);
+    const cy = Math.floor(y / env.cellSize);
+    if (cx < 0 || cx >= env.cols || cy < 0 || cy >= env.rows) return;
+    const idx = cy * env.cols + cx;
+    const next = env.signalGrid[idx] + amount;
+    env.signalGrid[idx] = next > 1.0 ? 1.0 : next;
+}
+
+/**
+ * Diffuse and decay the chemical signal grid (allocation-free Float32Array stencil)
+ */
+function updateSignalField(env, dt) {
+    if (!env.signalGrid) return;
+    const rows = env.rows;
+    const cols = env.cols;
+    const src = env.signalGrid;
+    const dst = env.signalScratch || (env.signalScratch = new Float32Array(rows * cols));
+    const decay = Math.max(0, 1 - 0.15 * dt);
+    const diff = 0.18;
+
+    for (let y = 0; y < rows; y++) {
+        const rowOff = y * cols;
+        for (let x = 0; x < cols; x++) {
+            const idx = rowOff + x;
+            const c = src[idx];
+            const left = x > 0 ? src[idx - 1] : c;
+            const right = x < cols - 1 ? src[idx + 1] : c;
+            const up = y > 0 ? src[idx - cols] : c;
+            const down = y < rows - 1 ? src[idx + cols] : c;
+            const avg = 0.25 * (left + right + up + down);
+            const val = (c + diff * (avg - c)) * decay;
+            dst[idx] = val > 0.0005 ? val : 0;
+        }
+    }
+    env.signalGrid = dst;
+    env.signalScratch = src;
+}
+
+/**
+ * Sample chemical signal gradient at world position
+ */
+export function getSignalGradient(position) {
+    const env = state.environment;
+    if (!env || !env.signalGrid) return { x: 0, y: 0, strength: 0 };
+
+    const cx = Math.floor(position.x / env.cellSize);
+    const cy = Math.floor(position.y / env.cellSize);
+    if (cx < 0 || cx >= env.cols || cy < 0 || cy >= env.rows) {
+        return { x: 0, y: 0, strength: 0 };
+    }
+
+    const cols = env.cols;
+    const rows = env.rows;
+    const grid = env.signalGrid;
+    const center = grid[cy * cols + cx];
+    const left = cx > 0 ? grid[cy * cols + (cx - 1)] : center;
+    const right = cx < cols - 1 ? grid[cy * cols + (cx + 1)] : center;
+    const up = cy > 0 ? grid[(cy - 1) * cols + cx] : center;
+    const down = cy < rows - 1 ? grid[(cy + 1) * cols + cx] : center;
+
+    const gx = right - left;
+    const gy = down - up;
+    const mag = Math.sqrt(gx * gx + gy * gy);
+    return {
+        x: mag > 0.00001 ? gx / mag : 0,
+        y: mag > 0.00001 ? gy / mag : 0,
+        strength: Math.min(1, center + mag * 2)
     };
 }
 

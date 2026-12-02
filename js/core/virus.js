@@ -7,6 +7,7 @@
 
 import { generateUUID, vec } from '../utils/math.js';
 import { CONFIG } from '../config.js';
+import { state } from '../state.js';
 import { random } from '../utils/rng.js';
 
 /**
@@ -142,8 +143,8 @@ function mutateViralGenome(genome) {
     if (state.agents) {
         const totalAgents = state.agents.filter(a => a.alive).length;
         if (totalAgents > 0) {
-            const immuneAgents = state.agents.filter(a => 
-                a.alive && a.genome.viral?.crispr_memory?.length > 0
+            const immuneAgents = state.agents.filter(a =>
+                a.alive && ((a.genome.crispr?.memory?.length || 0) > 0 || (a.genome.viral?.crispr_memory?.length || 0) > 0)
             ).length;
             const immuneRatio = immuneAgents / totalAgents;
             

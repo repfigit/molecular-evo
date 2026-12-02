@@ -9,6 +9,8 @@ import { CONFIG } from '../config.js';
 import { state } from '../state.js';
 import { renderAgents, renderSelection } from './agentRenderer.js';
 import { renderEnvironment } from './environmentRenderer.js';
+import { renderImmunityIndicator } from './immunityRenderer.js';
+import { renderPlasmidStatus } from './plasmidRenderer.js';
 
 /**
  * Renderer class - manages all visual output
@@ -128,6 +130,18 @@ export class Renderer {
 
             case 'agents':
                 renderAgents(ctx, state.agents);
+                // Render molecular indicators (CRISPR immunity & plasmids) on selected agent or when zoomed in
+                if (state.camera.zoom >= 1.4) {
+                    for (let i = 0; i < state.agents.length; i++) {
+                        const a = state.agents[i];
+                        if (!a.alive) continue;
+                        renderImmunityIndicator(ctx, a);
+                        renderPlasmidStatus(ctx, a);
+                    }
+                } else if (state.selectedEntity && state.selectedType === 'agent' && state.selectedEntity.alive) {
+                    renderImmunityIndicator(ctx, state.selectedEntity);
+                    renderPlasmidStatus(ctx, state.selectedEntity);
+                }
                 break;
 
             case 'viruses':

@@ -15,28 +15,30 @@ import { state } from '../state.js';
  * Render immunity status around an agent
  */
 export function renderImmunityIndicator(ctx, agent) {
-    if (!agent.genome?.immunity) return;
+    if (!agent.genome) return;
 
     const x = agent.position.x;
     const y = agent.position.y;
     const baseRadius = 10;
 
-    const innate = agent.genome.immunity.innate_immunity;
-    const crispr = agent.genome.immunity.crispr;
+    const innateRaw = agent.genome.innate_immunity || agent.genome.immunity?.innate_immunity;
+    const crisprRaw = agent.genome.crispr || agent.genome.immunity?.crispr;
+    const innateStrength = innateRaw?.baseline_resistance ?? innateRaw?.strength ?? 0;
+    const spacers = crisprRaw?.memory || crisprRaw?.spacers || [];
 
-    // Innate immunity - golden outer ring
-    if (innate && innate.strength > 0) {
-        renderInnateImmunityRing(ctx, x, y, baseRadius, innate);
+    // Innate immunity - subtle golden outer ring
+    if (innateStrength > 0.15) {
+        renderInnateImmunityRing(ctx, x, y, baseRadius, { strength: innateStrength });
     }
 
-    // CRISPR adaptive immunity - blue spikes showing spacer count
-    if (crispr && crispr.spacers && crispr.spacers.length > 0) {
-        renderCRISPRSpikes(ctx, x, y, baseRadius, crispr);
+    // CRISPR adaptive immunity - cyan spikes showing acquired spacer count
+    if (spacers.length > 0) {
+        renderCRISPRSpikes(ctx, x, y, baseRadius, { spacers });
     }
 
     // Autoimmunity risk indicator
-    if (innate && innate.strength > 0.8) {
-        renderAutoimmunityWarning(ctx, x, y, baseRadius, innate.strength);
+    if ((innateRaw?.investment_level ?? innateStrength) > 0.8) {
+        renderAutoimmunityWarning(ctx, x, y, baseRadius, innateRaw?.investment_level ?? innateStrength);
     }
 
     // Active immune response (if currently infected)

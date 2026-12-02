@@ -24,6 +24,9 @@ import { resetCompetition } from '../systems/competition.js';
 import { resetCooperation } from '../systems/cooperation.js';
 import { resetPredation } from '../systems/predation.js';
 import { resetEvents } from '../systems/events.js';
+import { resetCoevolution } from '../systems/coevolution.js';
+import { resetMetapopulation, initializeHabitatPatches, getHabitatPatches, setHabitatPatches } from '../systems/metapopulation.js';
+import { resetPopulationGenetics } from '../systems/population-genetics.js';
 
 export const SAVE_VERSION = '2.0.0';
 
@@ -206,6 +209,14 @@ export function serializeState() {
                 age: pair.age ?? 0
             })),
             environment: serializeEnvironment(),
+            metapopulationPatches: (getHabitatPatches() || []).map(p => {
+                const copy = deepClone(p);
+                copy.species_composition_entries = p.species_composition instanceof Map
+                    ? Array.from(p.species_composition.entries())
+                    : [];
+                delete copy.species_composition;
+                return copy;
+            }),
             activeEvents: deepClone(state.activeEvents || []),
             eventQueue: deepClone(state.eventQueue || []),
             history: deepClone(state.history),
@@ -238,7 +249,7 @@ function serializeAgent(agent) {
             })),
             linkTargets: agent.body.links.map(l => l.target_length),
             motorPhases: agent.body.motors.map(m => m.current_phase),
-            sensorValues: agent.body.sensors.map(s => s.current_value || 0)
+            sensorValues: agent.body.sensors.map(s => ({ v: s.current_value || 0, dx: s.dir_x || 0, dy: s.dir_y || 0 }))
         },
         genome: deepClone(agent.genome),
         plasticity: serializePlasticity(agent.plasticity),
@@ -325,6 +336,7 @@ function serializeEnvironment() {
         cols: env.cols,
         cellSize: env.cellSize,
         resourcesPacked: { chemA, chemB, light, organic },
+        signalGrid: env.signalGrid ? Array.from(env.signalGrid) : null,
         toxicZones: (env.toxicZones || []).map(z => deepClone(z)),
         resourceSpots: (env.resourceSpots || []).map(s => deepClone(s)),
         zones: (env.zones || []).map(z => deepClone(z)),
@@ -348,6 +360,9 @@ export function deserializeState(data, spatialHash) {
     resetCooperation();
     resetPredation();
     resetEvents();
+    resetCoevolution();
+    resetMetapopulation();
+    resetPopulationGenetics();
     resetState();
     if (spatialHash) {
         spatialHash.clear();
@@ -414,8 +429,8 @@ export function deserializeState(data, spatialHash) {
             state.cooperativeLinks.push(link);
             agentA.cooperative_links = agentA.cooperative_links || [];
             agentB.cooperative_links = agentB.cooperative_links || [];
-            agentA.cooperative_links.push({ partner: agentB, strength: link.strength, age: link.age });
-            agentB.cooperative_links.push({ partner: agentA, strength: link.strength, age: link.age });
+            agentA.cooperative_links.push({ partner_id: agentB.id, partner: agentB, strength: link.strength, age: link.age });
+            agentB.cooperative_links.push({ partner_id: agentA.id, partner: agentA, strength: link.strength, age: link.age });
         }
     }
 
@@ -467,7 +482,12 @@ export function deserializeState(data, spatialHash) {
         ? deepClone(s.history)
         : { population: [], speciesCount: [], avgFitness: [], events: [] };
 
-    // Rebuild species tracking, frame cache, and stats
+    // Rebuild species tracking, metapopulation patches, frame cache, and stats
+    if (Array.isArray(s.metapopulationPatches) && s.metapopulationPatches.length > 0) {
+        setHabitatPatches(s.metapopulationPatches);
+    } else {
+        initializeHabitatPatches();
+    }
     updateSpeciesTracking(state.agents);
     updateFrameCache(true);
     updateStats();
@@ -528,7 +548,14 @@ function deserializeAgent(data) {
         }
         const savedSensors = data.bodyState.sensorValues || [];
         for (let i = 0; i < Math.min(savedSensors.length, agent.body.sensors.length); i++) {
-            agent.body.sensors[i].current_value = savedSensors[i];
+            const sv = savedSensors[i];
+            if (typeof sv === 'object' && sv !== null) {
+                agent.body.sensors[i].current_value = sv.v || 0;
+                agent.body.sensors[i].dir_x = sv.dx || 0;
+                agent.body.sensors[i].dir_y = sv.dy || 0;
+            } else {
+                agent.body.sensors[i].current_value = sv || 0;
+            }
         }
     }
 
@@ -611,6 +638,8 @@ function deserializeEnvironment(data) {
         cols: data.cols,
         cellSize: data.cellSize || CONFIG.ENVIRONMENT_CELL_SIZE,
         resources,
+        signalGrid: Array.isArray(data.signalGrid) ? new Float32Array(data.signalGrid) : new Float32Array(data.rows * data.cols),
+        signalScratch: new Float32Array(data.rows * data.cols),
         toxicZones: (data.toxicZones || []).map(z => deepClone(z)),
         resourceSpots: (data.resourceSpots || []).map(s => deepClone(s)),
         zones: (data.zones || []).map(z => deepClone(z)),

@@ -38,6 +38,19 @@ import { processEvents, resetEvents } from '../systems/events.js';
 import { initFood, updateFood, resetFood } from '../systems/food.js';
 import { processPredation, resetPredation } from '../systems/predation.js';
 import { processCorpses } from '../systems/corpse.js';
+import { updateCoevolution, resetCoevolution, getCoevolutionStats } from '../systems/coevolution.js';
+import {
+    initializeHabitatPatches,
+    processMigration,
+    updatePatchStatistics,
+    resetMetapopulation,
+    getMetapopulationStats
+} from '../systems/metapopulation.js';
+import {
+    updatePopulationGenetics,
+    resetPopulationGenetics,
+    getPopulationGeneticsStats
+} from '../systems/population-genetics.js';
 
 export class SimulationEngine {
     constructor(options = {}) {
@@ -45,6 +58,7 @@ export class SimulationEngine {
         this.seed = options.seed ?? CONFIG.DEFAULT_SEED;
         this.onHistoryTick = options.onHistoryTick || null;
         this.onTickComplete = options.onTickComplete || null;
+        this.emergenceHistory = [];
     }
 
     /**
@@ -55,8 +69,10 @@ export class SimulationEngine {
         const agentCount = options.agentCount ?? CONFIG.INITIAL_AGENT_COUNT;
         const virusCount = options.virusCount ?? CONFIG.INITIAL_VIRUS_COUNT;
         const foodCount = options.foodCount ?? Math.floor(CONFIG.FOOD_MAX_COUNT / 2);
+        const primordial = options.primordial !== false;
 
         this.seed = setSeed(seed);
+        this.emergenceHistory = [];
 
         // Reset global & module-level state cleanly for bit-exact determinism
         this.spatialHash = new SpatialHash(CONFIG.SPATIAL_CELL_SIZE);
@@ -66,16 +82,24 @@ export class SimulationEngine {
         resetPredation();
         resetFood();
         resetEvents();
+        resetCoevolution();
+        resetMetapopulation();
+        resetPopulationGenetics();
         resetState();
 
         state.seed = this.seed;
 
-        // Initialize environment and food
+        // Initialize environment, metapopulation patches, and food
         initEnvironment();
+        initializeHabitatPatches({ patchCount: options.patchCount || 4 });
         initFood(foodCount);
 
-        // Initialize population
-        const initialAgents = initializePopulation(agentCount);
+        // Initialize population (primordial lower-order proto-cells by default)
+        const initialAgents = initializePopulation(agentCount, {
+            primordial,
+            plasmidSeedRate: options.plasmidSeedRate ?? 0.18,
+            founderClades: options.founderClades
+        });
         state.agents = [];
         entityIndex.agents.clear();
         addAgents(initialAgents);
@@ -88,9 +112,11 @@ export class SimulationEngine {
         updateSpeciesTracking(state.agents);
         initViruses(virusCount);
 
-        // Prime cache and stats
+        // Prime cache, stats, and baseline tick-0 emergence metrics
         updateFrameCache(true);
+        updatePatchStatistics(state.agents);
         updateStats();
+        this.emergenceHistory.push(this.computeOrderMetrics());
 
         return this;
     }
@@ -128,12 +154,14 @@ export class SimulationEngine {
         updateEnvironment(dt);
         updateFood(dt);
 
-        // Soft-body physics
+        // Anisotropic hydrodynamic soft-body physics
         updatePhysics(aliveAgents, dt);
 
         // Per-agent physiology, plasticity, learning, GRN, feeding, metabolism
         const updateGRN = (state.tick % 5 === 0);
-        for (const agent of aliveAgents) {
+        const updateFit = (state.tick % 100 === 0);
+        for (let i = 0; i < aliveAgents.length; i++) {
+            const agent = aliveAgents[i];
             resetBonuses(agent);
             updatePlasticity(agent, envTemp, dt);
             updateLearning(agent, dt, state.tick);
@@ -148,7 +176,9 @@ export class SimulationEngine {
 
             const plasticityMod = agent.plasticity ? agent.plasticity.metabolic_upregulation : 1.0;
             const grnMetaMod = agent.grn_metabolism_modifier || 1.0;
-            let metabolismCost = CONFIG.BASE_METABOLISM_COST * plasticityMod * grnMetaMod * dt;
+            // Realistic thermodynamic maintenance cost scales mildly with complexity
+            const sensorCost = agent.body.sensors.length * 0.008;
+            let metabolismCost = (CONFIG.BASE_METABOLISM_COST + sensorCost) * plasticityMod * grnMetaMod * dt;
             metabolismCost *= tempStressFactor;
             metabolismCost *= densityEffects.metabolismMultiplier;
 
@@ -157,7 +187,7 @@ export class SimulationEngine {
             const displayCost = calculateDisplayCost(agent, dt);
             agent.energy -= displayCost;
 
-            if (state.tick % 100 === 0) {
+            if (updateFit) {
                 calculateFitness(agent);
             }
         }
@@ -166,8 +196,7 @@ export class SimulationEngine {
         const didEvolutionStep = (state.tick % CONFIG.REPRODUCTION_INTERVAL === 0);
         processEvolution(dt);
 
-        // Refresh alive cache immediately after births/deaths so downstream
-        // systems never process stale dead agents or skip newborns
+        // Refresh alive cache immediately after births/deaths
         if (didEvolutionStep) {
             updateFrameCache(true);
             aliveAgents = getAliveAgents();
@@ -176,7 +205,7 @@ export class SimulationEngine {
         // Update spatial hash with current alive agents
         this.spatialHash.updateAll(aliveAgents);
 
-        // Social systems
+        // Social & ecological systems
         if (CONFIG.ENABLE_COMPETITION) {
             processCompetition(aliveAgents, this.spatialHash, dt);
         }
@@ -193,7 +222,7 @@ export class SimulationEngine {
             processCorpses(aliveAgents, this.spatialHash, dt);
         }
 
-        // HGT, Viruses, Immunity, Events
+        // Molecular genetics: HGT, Viruses, Immunity
         if (CONFIG.ENABLE_HGT) {
             processHGT(aliveAgents, this.spatialHash, dt);
         }
@@ -207,22 +236,27 @@ export class SimulationEngine {
             processEvents(dt);
         }
 
-        // Periodic dead agent array compaction
+        // Metapopulation migration, Red Queen coevolution & Population Genetics (amortized for speed)
+        if (state.tick % 10 === 0) {
+            processMigration(aliveAgents, dt * 10);
+            updateCoevolution(dt * 10);
+        }
         if (state.tick % 50 === 0) {
             removeDeadAgents();
             updateFrameCache(true);
             aliveAgents = getAliveAgents();
+            updatePatchStatistics(aliveAgents);
+            updatePopulationGenetics(aliveAgents, dt * 50);
         }
 
-        // Update sensors for alive agents
-        for (const agent of aliveAgents) {
+        // Update sensors (closed-loop chemotaxis, prey, kin, viral, quorum signal)
+        for (let i = 0; i < aliveAgents.length; i++) {
+            const agent = aliveAgents[i];
             if (!agent.alive) continue;
-            if (agent.body.sensors.length > 0) {
-                const nearbyAgents = this.spatialHash.query(
-                    agent.position.x,
-                    agent.position.y,
-                    100
-                );
+            if (agent.body.sensors.length > 0 || (agent.genome.social?.communication?.signal_emission || 0) > 0.2) {
+                const nearbyAgents = agent.body.sensors.length > 0
+                    ? this.spatialHash.query(agent.position.x, agent.position.y, 100)
+                    : [];
                 updateSensors(agent, state.environment, nearbyAgents);
             }
         }
@@ -230,10 +264,14 @@ export class SimulationEngine {
         // Age visual events
         ageVisualEvents();
 
-        // Periodic stats & history recording
+        // Periodic stats, history & emergence order metrics
         if (state.tick % 100 === 0) {
             updateStats();
             recordHistory();
+            this.emergenceHistory.push(this.computeOrderMetrics());
+            if (this.emergenceHistory.length > 1000) {
+                this.emergenceHistory.shift();
+            }
             if (this.onHistoryTick) {
                 this.onHistoryTick(state.tick);
             }
@@ -258,33 +296,179 @@ export class SimulationEngine {
     }
 
     /**
+     * Compute quantitative "Emergence & Order" metrics measuring higher-order
+     * organization emerging from lower-order initial proto-cells over time.
+     */
+    computeOrderMetrics() {
+        const alive = state.agents.filter(a => a.alive);
+        const n = alive.length;
+        if (n === 0) {
+            return {
+                tick: state.tick,
+                generation: state.generation,
+                aliveCount: 0,
+                meanComplexity: 0,
+                meanNodes: 0,
+                meanMotors: 0,
+                meanSensors: 0,
+                sensorimotorCoupling: 0,
+                meanSpeed: 0,
+                meanEfficiency: 0,
+                meanFinAsymmetry: 0,
+                trophicEntropy: 0,
+                crisprPrevalence: 0,
+                totalCrisprMemories: 0,
+                plasmidPrevalence: 0,
+                totalPlasmids: 0,
+                socialOrderFraction: 0,
+                orderIndex: 0
+            };
+        }
+
+        let sumNodes = 0;
+        let sumLinks = 0;
+        let sumMotors = 0;
+        let sumSensors = 0;
+        let coupledAgents = 0;
+        let sumSpeed = 0;
+        let sumEff = 0;
+        let sumAsym = 0;
+        let asymCount = 0;
+        let crisprCarriers = 0;
+        let totalCrisprMemories = 0;
+        let plasmidCarriers = 0;
+        let totalPlasmids = 0;
+        let socialAgents = 0;
+        const guildCounts = new Map();
+
+        for (let i = 0; i < n; i++) {
+            const a = alive[i];
+            const g = a.genome;
+            sumNodes += g.nodes.length;
+            sumLinks += g.links.length;
+            sumMotors += g.motors.length;
+            sumSensors += g.sensors.length;
+            sumEff += g.metabolism.efficiency || 0;
+
+            const spd = Math.hypot(a.velocity.x, a.velocity.y);
+            if (Number.isFinite(spd)) sumSpeed += spd;
+
+            let hasCoupled = false;
+            for (let m = 0; m < g.motors.length; m++) {
+                if (g.motors[m].sensor_modulation >= 0 && g.motors[m].sensor_modulation < g.sensors.length) {
+                    hasCoupled = true;
+                    break;
+                }
+            }
+            if (hasCoupled) coupledAgents++;
+
+            for (let l = 0; l < g.links.length; l++) {
+                sumAsym += Math.abs(g.links[l].drag_asymmetry || 0);
+                asymCount++;
+            }
+
+            const memCount = g.crispr?.memory?.length || 0;
+            if (memCount > 0) {
+                crisprCarriers++;
+                totalCrisprMemories += memCount;
+            }
+
+            const pCount = g.hgt?.plasmids?.length || 0;
+            if (pCount > 0) {
+                plasmidCarriers++;
+                totalPlasmids += pCount;
+            }
+
+            if ((a.cooperative_links?.length || 0) > 0 || a.symbiont || a.host) {
+                socialAgents++;
+            }
+
+            // Classify ecological guild for Shannon diversity entropy
+            const guild = (g.metabolism.carnivory || 0) > 0.35
+                ? 'predator'
+                : (g.metabolism.scavenging || 0) > 0.35
+                    ? 'scavenger'
+                    : (g.metabolism.primary_food || 'chem');
+            guildCounts.set(guild, (guildCounts.get(guild) || 0) + 1);
+        }
+
+        // Shannon entropy of ecological guilds
+        let trophicEntropy = 0;
+        for (const count of guildCounts.values()) {
+            const p = count / n;
+            if (p > 0) trophicEntropy -= p * Math.log2(p);
+        }
+
+        const meanNodes = sumNodes / n;
+        const meanLinks = sumLinks / n;
+        const meanMotors = sumMotors / n;
+        const meanSensors = sumSensors / n;
+        const meanComplexity = meanNodes + meanLinks + meanMotors * 2 + meanSensors * 2.5;
+        const sensorimotorCoupling = coupledAgents / n;
+        const meanSpeed = sumSpeed / n;
+        const meanEfficiency = sumEff / n;
+        const meanFinAsymmetry = asymCount > 0 ? sumAsym / asymCount : 0;
+        const crisprPrevalence = crisprCarriers / n;
+        const plasmidPrevalence = plasmidCarriers / n;
+        const socialOrderFraction = socialAgents / n;
+
+        // Composite Emergent Order Index (captures structural, behavioral, immune, molecular & ecological order)
+        const orderIndex =
+            (meanComplexity - 6) * 0.4 +
+            sensorimotorCoupling * 6.0 +
+            Math.min(3, meanSpeed * 0.15) +
+            meanEfficiency * 3.0 +
+            trophicEntropy * 1.5 +
+            crisprPrevalence * 4.0 +
+            plasmidPrevalence * 2.0 +
+            socialOrderFraction * 3.0;
+
+        return {
+            tick: state.tick,
+            generation: state.generation,
+            aliveCount: n,
+            meanComplexity,
+            meanNodes,
+            meanMotors,
+            meanSensors,
+            sensorimotorCoupling,
+            meanSpeed,
+            meanEfficiency,
+            meanFinAsymmetry,
+            trophicEntropy,
+            crisprPrevalence,
+            totalCrisprMemories,
+            plasmidPrevalence,
+            totalPlasmids,
+            socialOrderFraction,
+            orderIndex
+        };
+    }
+
+    /**
      * Return a compact quantitative summary of the current simulation state.
      */
     getSummary() {
         const alive = state.agents.filter(a => a.alive);
-        let sumNodes = 0;
-        let sumMotors = 0;
-        let sumSensors = 0;
-        let sumSpeed = 0;
         let maxGenomeGen = 0;
         let nanAgents = 0;
 
-        for (const a of alive) {
-            sumNodes += a.body.nodes.length;
-            sumMotors += a.body.motors.length;
-            sumSensors += a.body.sensors.length;
-            const spd = Math.hypot(a.velocity.x, a.velocity.y);
-            if (!Number.isFinite(spd) || !Number.isFinite(a.position.x) || !Number.isFinite(a.position.y) || !Number.isFinite(a.energy)) {
+        for (let i = 0; i < alive.length; i++) {
+            const a = alive[i];
+            if (!Number.isFinite(a.velocity.x) || !Number.isFinite(a.velocity.y) ||
+                !Number.isFinite(a.position.x) || !Number.isFinite(a.position.y) || !Number.isFinite(a.energy)) {
                 nanAgents++;
-            } else {
-                sumSpeed += spd;
             }
             if ((a.genome.generation || 0) > maxGenomeGen) {
                 maxGenomeGen = a.genome.generation || 0;
             }
         }
 
-        const n = alive.length || 1;
+        const order = this.computeOrderMetrics();
+        const metapop = getMetapopulationStats(alive);
+        const coevo = getCoevolutionStats();
+        const popGen = getPopulationGeneticsStats();
+
         return {
             seed: getSeed(),
             tick: state.tick,
@@ -293,10 +477,14 @@ export class SimulationEngine {
             speciesCount: state.stats.speciesCount,
             avgEnergy: state.stats.avgEnergy,
             avgFitness: state.stats.avgFitness,
-            avgNodes: alive.length ? sumNodes / n : 0,
-            avgMotors: alive.length ? sumMotors / n : 0,
-            avgSensors: alive.length ? sumSensors / n : 0,
-            avgSpeed: alive.length ? sumSpeed / n : 0,
+            avgNodes: order.meanNodes,
+            avgMotors: order.meanMotors,
+            avgSensors: order.meanSensors,
+            avgSpeed: order.meanSpeed,
+            sensorimotorCoupling: order.sensorimotorCoupling,
+            orderIndex: order.orderIndex,
+            crisprMemories: order.totalCrisprMemories,
+            totalPlasmids: order.totalPlasmids,
             maxGenomeGen,
             foodCount: state.foodParticles.length,
             corpseCount: state.corpses.length,
@@ -304,6 +492,9 @@ export class SimulationEngine {
             dnaCount: state.dnaFragments.length,
             cooperatingCount: state.cooperativeLinks.length,
             symbioticCount: state.symbioticPairs.length,
+            metapopulationPatches: metapop?.totalPatches || 0,
+            coevolutionIntensity: coevo?.armsRaceIntensity || 0,
+            popGenTrackedSpecies: popGen?.speciesCount || 0,
             season: state.currentSeason,
             weather: state.currentWeather,
             nanAgents
@@ -332,7 +523,8 @@ export class SimulationEngine {
         mix(state.dnaFragments.length);
         mix(getRNGState().state);
 
-        for (const a of state.agents) {
+        for (let i = 0; i < state.agents.length; i++) {
+            const a = state.agents[i];
             mix(a.alive ? 1 : 0);
             mix(a.age);
             mix(a.energy);

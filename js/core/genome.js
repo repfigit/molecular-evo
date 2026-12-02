@@ -158,6 +158,7 @@ export function createDefaultSocial() {
             markers: [],  // Species markers willing to bond with
             offer: randomChoice(SYMBIOTIC_BENEFITS),
             need: randomChoice(SYMBIOTIC_BENEFITS),
+            willingness: randomRange(0.25, 0.75),
             attachment_strength: randomRange(0.3, 0.8)
         },
 
@@ -1641,7 +1642,9 @@ export function generateRandomGenome(options = {}) {
             node_b: nextI,
             rest_length: restLength,
             stiffness: randomRange(30, 80),
-            damping: randomRange(0.3, 0.7)
+            damping: randomRange(0.3, 0.7),
+            fin_drag: randomRange(0.15, 0.55),
+            drag_asymmetry: randomRange(-0.45, 0.45)
         });
     }
 
@@ -1671,7 +1674,9 @@ export function generateRandomGenome(options = {}) {
                     node_b: nodeBIdx,
                     rest_length: restLength,
                     stiffness: randomRange(20, 50),
-                    damping: randomRange(0.3, 0.6)
+                    damping: randomRange(0.3, 0.6),
+                    fin_drag: randomRange(0.1, 0.45),
+                    drag_asymmetry: randomRange(-0.35, 0.35)
                 });
             }
         }
@@ -1899,7 +1904,9 @@ function addRandomLink(genome) {
                 node_b: nodeBIdx,
                 rest_length: restLength,
                 stiffness: randomRange(20, 60),
-                damping: randomRange(0.3, 0.6)
+                damping: randomRange(0.3, 0.6),
+                fin_drag: randomRange(0.15, 0.5),
+                drag_asymmetry: randomRange(-0.35, 0.35)
             });
             return;
         }
@@ -2267,41 +2274,56 @@ function mutateNumericValues(genome) {
         }
     }
 
-    // Mutate link properties
+    // Mutate link properties (including hydrodynamic fin drag & ciliary asymmetry)
     for (const link of genome.links) {
         if (randomBool(0.1)) {
             const stiffnessChange = randomRange(-10, 10);
             link.stiffness = clamp(link.stiffness + stiffnessChange, 1, 100);
-            
+
             // PLEIOTROPY: Stiff springs need more damping to be stable
             link.damping = clamp(link.damping + stiffnessChange * 0.005, 0, 1);
         }
         if (randomBool(0.1)) {
             link.damping = clamp(link.damping + randomRange(-0.1, 0.1), 0, 1);
         }
+        if (randomBool(0.15)) {
+            link.fin_drag = clamp((link.fin_drag ?? 0.2) + randomRange(-0.12, 0.15), 0.05, 1.0);
+        }
+        if (randomBool(0.18)) {
+            link.drag_asymmetry = clamp((link.drag_asymmetry ?? 0) + randomRange(-0.18, 0.18), -0.8, 0.8);
+        }
     }
 
-    // Mutate motor properties
+    // Mutate motor properties (including phase waves & sensor-motor wiring!)
     for (const motor of genome.motors) {
-        if (randomBool(0.1)) {
-            const speedChange = randomRange(-0.5, 0.5);
-            motor.cycle_speed = clamp(motor.cycle_speed + speedChange, 0.1, 10);
-            
+        if (randomBool(0.12)) {
+            const speedChange = randomRange(-0.6, 0.8);
+            motor.cycle_speed = clamp(motor.cycle_speed + speedChange, 0.2, 12);
+
             // PLEIOTROPY: Faster motors cost more energy
             motor.energy_cost = clamp(
-                (motor.energy_cost || 0.1) + Math.abs(speedChange) * 0.1,
-                0.05, 2.0
+                (motor.energy_cost || 0.1) + Math.abs(speedChange) * 0.05,
+                0.04, 1.5
             );
         }
-        if (randomBool(0.1)) {
-            const ampChange = randomRange(-0.1, 0.1);
-            motor.amplitude = clamp(motor.amplitude + ampChange, 0, 0.5);
-            
+        if (randomBool(0.12)) {
+            const ampChange = randomRange(-0.08, 0.1);
+            motor.amplitude = clamp(motor.amplitude + ampChange, 0.05, 0.55);
+
             // PLEIOTROPY: Larger amplitude needs more energy
             motor.energy_cost = clamp(
-                (motor.energy_cost || 0.1) + Math.abs(ampChange) * 0.2,
-                0.05, 2.0
+                (motor.energy_cost || 0.1) + Math.abs(ampChange) * 0.12,
+                0.04, 1.5
             );
+        }
+        if (randomBool(0.15)) {
+            motor.phase_offset = (motor.phase_offset + randomRange(-0.6, 0.6) + Math.PI * 2) % (Math.PI * 2);
+        }
+        // Evolve sensor-motor wiring (coupling or rewiring to available sensors)
+        if (genome.sensors.length > 0 && randomBool(0.12)) {
+            motor.sensor_modulation = randomBool(0.85)
+                ? randomInt(0, genome.sensors.length - 1)
+                : -1;
         }
     }
 
@@ -2522,7 +2544,9 @@ function addNode(genome) {
         node_b: oldNodeB,
         rest_length: link.rest_length,
         stiffness: link.stiffness,
-        damping: link.damping
+        damping: link.damping,
+        fin_drag: link.fin_drag ?? randomRange(0.15, 0.5),
+        drag_asymmetry: link.drag_asymmetry ?? randomRange(-0.35, 0.35)
     });
 }
 
@@ -2589,7 +2613,9 @@ function addLink(genome) {
                 node_b: nodeBIdx,
                 rest_length: restLength,
                 stiffness: randomRange(20, 60),
-                damping: randomRange(0.3, 0.6)
+                damping: randomRange(0.3, 0.6),
+                fin_drag: randomRange(0.15, 0.5),
+                drag_asymmetry: randomRange(-0.35, 0.35)
             });
             break;
         }
@@ -2666,10 +2692,18 @@ function removeMotor(genome) {
 }
 
 /**
- * Add a sensor
+ * Add a sensor (and opportunistically wire it to an uncoupled motor)
  */
 function addSensor(genome) {
-    genome.sensors.push(createRandomSensor(genome.sensors.length));
+    const sensorId = genome.sensors.length;
+    genome.sensors.push(createRandomSensor(sensorId));
+
+    // Allow newly evolved sensors to connect to an uncoupled motor (sensorimotor emergence)
+    if (genome.motors.length > 0 && randomBool(0.6)) {
+        const uncoupled = genome.motors.filter(m => m.sensor_modulation < 0);
+        const targetMotor = uncoupled.length > 0 ? randomChoice(uncoupled) : randomChoice(genome.motors);
+        targetMotor.sensor_modulation = sensorId;
+    }
 }
 
 /**
@@ -4060,4 +4094,92 @@ export function inheritEvolvability(evolvA, evolvB) {
         ),
         evolvability_cost: (evolvA.evolvability_cost + evolvB.evolvability_cost) / 2
     };
+}
+
+
+/**
+ * Generate a simple primordial proto-cell genome (lower-order starting state)
+ * so higher-order motility, sensorimotor chemotaxis, immunity, and trophic
+ * specializations genuinely emerge through mutation and natural selection.
+ */
+export function generatePrimordialGenome(options = {}) {
+    const founderClades = options.founderClades || [101, 202, 303];
+    const speciesMarker = options.species_marker ?? randomChoice(founderClades);
+    const nodeCount = options.nodeCount || CONFIG.MIN_NODES;
+
+    const genome = createGenome({ ...options, species_marker: speciesMarker });
+
+    // Minimal 3-node primordial proto-cell
+    const radius = 12;
+    for (let i = 0; i < nodeCount; i++) {
+        const angle = (i / nodeCount) * Math.PI * 2;
+        const r = radius * (0.85 + random() * 0.3);
+        genome.nodes.push({
+            id: i,
+            position: {
+                x: Math.cos(angle) * r,
+                y: Math.sin(angle) * r
+            },
+            mass: randomRange(0.7, 1.3),
+            friction: randomRange(0.15, 0.35)
+        });
+    }
+
+    // Minimal ring links with weak initial fin asymmetry
+    for (let i = 0; i < nodeCount; i++) {
+        const nextI = (i + 1) % nodeCount;
+        const nodeA = genome.nodes[i];
+        const nodeB = genome.nodes[nextI];
+        const restLength = Math.hypot(
+            nodeB.position.x - nodeA.position.x,
+            nodeB.position.y - nodeA.position.y
+        );
+        genome.links.push({
+            id: i,
+            node_a: i,
+            node_b: nextI,
+            rest_length: restLength,
+            stiffness: randomRange(35, 65),
+            damping: randomRange(0.35, 0.6),
+            fin_drag: randomRange(0.08, 0.22),
+            drag_asymmetry: randomRange(-0.15, 0.15)
+        });
+    }
+
+    // Only ~35% of primordial cells start with a single weak uncoupled oscillator
+    if (randomBool(0.35)) {
+        genome.motors.push({
+            id: 0,
+            attached_to: randomInt(0, genome.links.length - 1),
+            cycle_speed: randomRange(1.5, 3.2),
+            amplitude: randomRange(0.08, 0.2),
+            phase_offset: randomRange(0, Math.PI * 2),
+            energy_cost: randomRange(0.04, 0.1),
+            sensor_modulation: -1
+        });
+    }
+
+    // Start with ZERO sensors — sensory-motor coupling must evolve!
+    genome.sensors = [];
+
+    // Primordial baseline metabolism (unspecialized basal chemotrophs/phototrophs)
+    const basalFoods = ['chemical_A', 'chemical_B', 'light'];
+    genome.metabolism.primary_food = basalFoods[founderClades.indexOf(speciesMarker) % basalFoods.length] || randomChoice(basalFoods);
+    genome.metabolism.secondary_food = null;
+    genome.metabolism.efficiency = randomRange(0.35, 0.52);
+    genome.metabolism.carnivory = randomRange(0, 0.06);
+    genome.metabolism.scavenging = randomRange(0, 0.08);
+    genome.metabolism.decomposer = randomRange(0, 0.08);
+    genome.metabolism.sexual_tendency = randomRange(0.1, 0.25);
+
+    // Zero initial CRISPR memories — adaptive immunity must emerge from viral exposure
+    if (genome.crispr) {
+        genome.crispr.memory = [];
+        genome.crispr.active = true;
+    }
+    if (genome.viral) {
+        genome.viral.crispr_memory = [];
+    }
+
+    return genome;
 }

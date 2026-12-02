@@ -8,7 +8,7 @@ import { getCompetitionStats } from '../js/systems/competition.js';
 import * as EvolutionaryViz from '../js/rendering/evolutionaryVisualizationManager.js';
 
 test('CONFIG separates PHYSICS_MAX_SPEED from SIM_MAX_SPEED with no duplicate MAX_SPEED', () => {
-    assert.equal(CONFIG.PHYSICS_MAX_SPEED, 10);
+    assert.equal(CONFIG.PHYSICS_MAX_SPEED, 60);
     assert.equal(CONFIG.SIM_MAX_SPEED, 32);
     assert.equal('MAX_SPEED' in CONFIG, false);
 });

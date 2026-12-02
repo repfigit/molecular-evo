@@ -12,6 +12,7 @@ import { CONFIG } from '../config.js';
 import { state, logEvent } from '../state.js';
 import { vec, distance } from '../utils/math.js';
 import { isSameSpecies, geneticDistance } from '../core/genome.js';
+import { applyImpulseToAgent } from './physics.js';
 import { random } from '../utils/rng.js';
 
 /**
@@ -26,6 +27,15 @@ export const SYMBIOSIS_BENEFITS = {
 };
 
 /**
+ * Safely read an agent's symbiosis willingness from genome.social.symbiosis
+ */
+function getSymbiosisWillingness(agent) {
+    const sym = agent?.genome?.social?.symbiosis;
+    const val = sym?.willingness ?? sym?.attachment_strength ?? agent?.genome?.social?.symbiosis_preference;
+    return Number.isFinite(val) ? val : 0.4;
+}
+
+/**
  * Process all symbiotic relationships
  */
 export function processSymbiosis(agents, spatialHash, dt) {
@@ -33,29 +43,25 @@ export function processSymbiosis(agents, spatialHash, dt) {
     updateSymbioticBonds(dt);
 
     // Look for new symbiosis opportunities
-    for (const agent of agents) {
+    const symRange = CONFIG.SYMBIOSIS_RANGE || 28;
+    for (let i = 0; i < agents.length; i++) {
+        const agent = agents[i];
         if (!agent.alive) continue;
         if (agent.symbiont || agent.host) continue; // Already in symbiosis
 
-        // Check symbiosis preference
-        if (agent.genome.social.symbiosis_preference < 0.3) continue;
+        // Check symbiosis willingness
+        const myWillingness = getSymbiosisWillingness(agent);
+        if (myWillingness < 0.25) continue;
 
-        // Get nearby potential symbionts (different species only)
-        const nearby = spatialHash.query(
-            agent.position.x,
-            agent.position.y,
-            CONFIG.SYMBIOSIS_RANGE
-        ).filter(other =>
-            other !== agent &&
-            other.alive &&
-            !other.symbiont &&
-            !other.host &&
-            !isSameSpecies(agent.genome, other.genome) &&
-            other.genome.social.symbiosis_preference >= 0.3
-        );
+        // Get nearby potential symbionts (different clades/species only)
+        const nearby = spatialHash.query(agent.position.x, agent.position.y, symRange);
+        for (let j = 0; j < nearby.length; j++) {
+            const other = nearby[j];
+            if (other === agent || !other.alive || other.symbiont || other.host) continue;
+            if (agent.genome.species_marker === other.genome.species_marker) continue;
+            if (getSymbiosisWillingness(other) < 0.25) continue;
 
-        for (const other of nearby) {
-            if (tryFormSymbiosis(agent, other, dt)) {
+            if (tryFormSymbiosis(agent, other, myWillingness, dt)) {
                 break; // Only one symbiosis at a time
             }
         }
@@ -68,15 +74,14 @@ export function processSymbiosis(agents, spatialHash, dt) {
 /**
  * Try to form symbiosis between two agents
  */
-function tryFormSymbiosis(agent, other, dt) {
+function tryFormSymbiosis(agent, other, myWillingness, dt) {
     // Calculate compatibility
     const compatibility = calculateSymbiosisCompatibility(agent, other);
-    if (compatibility < 0.3) return false;
+    if (compatibility < 0.25) return false;
 
-    // Random chance based on compatibility and preferences
-    const formChance = compatibility *
-        agent.genome.social.symbiosis_preference *
-        other.genome.social.symbiosis_preference * 0.01 * dt;
+    // Probability calibrated for real-time dt=0.016 encounters
+    const otherWillingness = getSymbiosisWillingness(other);
+    const formChance = compatibility * myWillingness * otherWillingness * 14.0 * dt;
 
     if (random() > formChance) return false;
 
@@ -139,7 +144,9 @@ function getAgentBenefits(agent) {
         [SYMBIOSIS_BENEFITS.PROTECTION]: agent.genome.nodes.length > 5,
         [SYMBIOSIS_BENEFITS.MOBILITY]: agent.genome.motors.length > 1,
         [SYMBIOSIS_BENEFITS.SENSING]: agent.genome.sensors.length > 1,
-        [SYMBIOSIS_BENEFITS.DIGESTION]: agent.genome.metabolism.primary_source === 'heterotroph'
+        [SYMBIOSIS_BENEFITS.DIGESTION]:
+            agent.genome.metabolism.primary_food === 'organic_matter' ||
+            (agent.genome.metabolism.scavenging || 0) > 0.2
     };
 }
 
@@ -240,14 +247,14 @@ function updateSymbioticBonds(dt) {
         bond.age += dt;
         bond.strength = Math.min(1, bond.strength + 0.0005 * dt);
 
-        // Keep symbiont near host
-        if (dist > CONFIG.SYMBIOSIS_RANGE) {
+        // Keep symbiont physically tethered near host via soft-body impulse
+        if (dist > CONFIG.SYMBIOSIS_RANGE * 0.85) {
             const dx = host.position.x - symbiont.position.x;
             const dy = host.position.y - symbiont.position.y;
             const len = dist || 1;
-
-            symbiont.velocity.x += (dx / len) * 0.5 * dt;
-            symbiont.velocity.y += (dy / len) * 0.5 * dt;
+            const pull = Math.min(4.0, (dist - CONFIG.SYMBIOSIS_RANGE * 0.85) * 0.25) * dt * 15;
+            applyImpulseToAgent(symbiont, (dx / len) * pull, (dy / len) * pull);
+            applyImpulseToAgent(host, -(dx / len) * pull * 0.25, -(dy / len) * pull * 0.25);
         }
 
         return true;

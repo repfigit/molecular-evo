@@ -1,19 +1,19 @@
 /**
- * Physics System - Soft-body dynamics using spring-mass-damper model
+ * Physics System - Physically Grounded Soft-Body Hydrodynamics
  *
- * Handles all physical simulation including:
- * - Spring forces between linked nodes
- * - Motor-driven oscillations
- * - Drag and friction
- * - Collision detection and response
- * - Boundary handling
+ * Implements realistic low-to-moderate Reynolds number fluid physics:
+ * - Hooke's-law spring-damper links with motor oscillation
+ * - Anisotropic slender-body fluid drag (Resistive Force Theory: c_normal > c_tangent)
+ * - Asymmetric ciliary/flagellar stroke drag (breaks Purcell's Scallop Theorem)
+ * - Surface-area + quadratic node fluid drag (NOT mass-proportional!)
+ * - Closed-loop Sensor -> Motor kinesis & hydrodynamic chemotactic steering
+ * - Zero-allocation scalar inner loops for maximum throughput
  */
 
 import { CONFIG } from '../config.js';
 import { state } from '../state.js';
-import { vec, add, subtract, scale, length, normalize, distance } from '../utils/math.js';
 import { SpatialHash } from '../utils/spatial.js';
-import { checkBarrierCrossing } from './environment.js';
+import { checkBarrierCrossing, getGradient, getSignalGradient, emitSignal } from './environment.js';
 
 // Physics spatial hash for collision detection
 let collisionHash = null;
@@ -40,47 +40,58 @@ export function updatePhysics(agents, dt) {
         initPhysics();
     }
 
-    // Phase 1: Reset forces and update motors
-    for (const agent of agents) {
+    const viscosity = state.environment?.viscosity ?? CONFIG.VISCOSITY_BASE;
+    const flowX = state.environment?.current?.x || 0;
+    const flowY = state.environment?.current?.y || 0;
+
+    // Phase 1: Reset forces, update motors & sensorimotor actuation
+    for (let i = 0; i < agents.length; i++) {
+        const agent = agents[i];
         if (!agent.alive) continue;
         resetForces(agent);
-        updateMotors(agent, dt);
+        updateMotors(agent, dt, viscosity);
     }
 
-    // Phase 2: Calculate spring forces
-    for (const agent of agents) {
+    // Phase 2: Calculate internal spring-damper forces
+    for (let i = 0; i < agents.length; i++) {
+        const agent = agents[i];
         if (!agent.alive) continue;
         calculateSpringForces(agent);
     }
 
-    // Phase 3: Apply environmental forces (drag)
-    for (const agent of agents) {
+    // Phase 3: Apply anisotropic slender-body hydrodynamics & fluid drag
+    for (let i = 0; i < agents.length; i++) {
+        const agent = agents[i];
         if (!agent.alive) continue;
-        applyEnvironmentalForces(agent, dt);
+        applyHydrodynamicForces(agent, viscosity, flowX, flowY);
     }
 
-    // Phase 4: Update collision hash and handle collisions
+    // Phase 4: Update collision hash and resolve agent-agent collisions
     collisionHash.clear();
-    for (const agent of agents) {
+    for (let i = 0; i < agents.length; i++) {
+        const agent = agents[i];
         if (!agent.alive) continue;
         collisionHash.insert(agent);
     }
-    handleCollisions(agents);
+    handleCollisions();
 
-    // Phase 5: Integrate positions
-    for (const agent of agents) {
+    // Phase 5: Semi-implicit Euler integration & geographic barriers
+    for (let i = 0; i < agents.length; i++) {
+        const agent = agents[i];
         if (!agent.alive) continue;
         integrate(agent, dt);
     }
 
-    // Phase 6: Enforce boundaries
-    for (const agent of agents) {
+    // Phase 6: Enforce world boundaries
+    for (let i = 0; i < agents.length; i++) {
+        const agent = agents[i];
         if (!agent.alive) continue;
         enforceBoundaries(agent);
     }
 
-    // Phase 7: Update agent center positions
-    for (const agent of agents) {
+    // Phase 7: Update agent center of mass & velocity
+    for (let i = 0; i < agents.length; i++) {
+        const agent = agents[i];
         if (!agent.alive) continue;
         updateAgentCenter(agent);
     }
@@ -90,82 +101,154 @@ export function updatePhysics(agents, dt) {
  * Reset forces on all nodes
  */
 function resetForces(agent) {
-    for (const node of agent.body.nodes) {
-        node.force.x = 0;
-        node.force.y = 0;
+    const nodes = agent.body.nodes;
+    for (let i = 0; i < nodes.length; i++) {
+        nodes[i].force.x = 0;
+        nodes[i].force.y = 0;
     }
 }
 
 /**
- * Update motor phases and apply to link target lengths
+ * Update motor phases, apply spring target oscillations, and execute
+ * closed-loop sensor-modulated hydrodynamic propulsion/steering.
  */
-function updateMotors(agent, dt) {
-    for (const motor of agent.body.motors) {
-        // Update phase
-        motor.current_phase += motor.cycle_speed * dt;
+function updateMotors(agent, dt, viscosity) {
+    const motors = agent.body.motors;
+    const links = agent.body.links;
+    const nodes = agent.body.nodes;
+    const sensors = agent.body.sensors;
+    const grnSpeedMod = agent.grn_metabolism_modifier || 1.0;
+
+    for (let i = 0; i < motors.length; i++) {
+        const motor = motors[i];
+        const link = links[motor.attached_to];
+        if (!link) continue;
+
+        // Sensorimotor modulation (kinesis + directional taxis)
+        let modulation = 1.0;
+        let steerDx = 0;
+        let steerDy = 0;
+        let steerWeight = 0;
+
+        if (motor.sensor_modulation >= 0 && motor.sensor_modulation < sensors.length) {
+            const sensor = sensors[motor.sensor_modulation];
+            if (sensor) {
+                const signal = Number.isFinite(sensor.current_value) ? sensor.current_value : 0;
+                // Kinesis: modulate beat amplitude/frequency with sensory input
+                modulation = 0.45 + signal * (sensor.output_gain || 1.0);
+                if (modulation < 0.25) modulation = 0.25;
+                else if (modulation > 2.2) modulation = 2.2;
+
+                if (signal > 0.01 && (sensor.dir_x !== 0 || sensor.dir_y !== 0)) {
+                    steerDx = sensor.dir_x;
+                    steerDy = sensor.dir_y;
+                    steerWeight = Math.min(1.5, signal * (sensor.output_gain || 1.0));
+                }
+            }
+        }
+
+        // Advance oscillator phase (boosted slightly by kinesis & GRN)
+        const speedMult = (0.75 + 0.35 * modulation) * (0.8 + 0.2 * grnSpeedMod);
+        motor.current_phase += motor.cycle_speed * speedMult * dt * 2.5;
         if (motor.current_phase > Math.PI * 2) {
             motor.current_phase -= Math.PI * 2;
         }
 
-        // Get sensor modulation if connected
-        let modulation = 1.0;
-        if (motor.sensor_modulation >= 0 && motor.sensor_modulation < agent.body.sensors.length) {
-            const sensor = agent.body.sensors[motor.sensor_modulation];
-            if (sensor) {
-                modulation = sensor.current_value * sensor.output_gain;
-                modulation = Math.max(0, Math.min(2, modulation)); // Clamp modulation
+        // Oscillate link rest length
+        const oscillation = Math.sin(motor.current_phase) * motor.amplitude * modulation;
+        link.target_length = link.rest_length * (1 + oscillation);
+
+        // Realistic ciliary/flagellar hydrodynamic stroke reaction:
+        // Active power stroke of a motor-driven asymmetric fin pushes against the
+        // viscous fluid, generating thrust proportional to oscillation power,
+        // fin area, and viscosity (strictly zero when motor is idle or symmetric!).
+        const nodeA = nodes[link.node_a];
+        const nodeB = nodes[link.node_b];
+        if (nodeA && nodeB) {
+            const dx = nodeB.position.x - nodeA.position.x;
+            const dy = nodeB.position.y - nodeA.position.y;
+            const len = Math.sqrt(dx * dx + dy * dy);
+            if (len > 0.001) {
+                const tx = dx / len;
+                const ty = dy / len;
+                const finDrag = link.fin_drag ?? 0.2;
+                const asym = link.drag_asymmetry ?? 0;
+                const strokeRate = Math.abs(Math.cos(motor.current_phase)) * motor.cycle_speed * motor.amplitude * modulation;
+                const fluidCoupling = (0.4 + viscosity * 1.4) * (0.3 + finDrag);
+
+                // Asymmetric ciliary thrust along the link axis (only when |asym| > 0 & motor beats)
+                if (Math.abs(asym) > 0.01) {
+                    const thrust = strokeRate * asym * fluidCoupling * 125.0;
+                    const fx = tx * thrust * 0.5;
+                    const fy = ty * thrust * 0.5;
+                    nodeA.force.x += fx;
+                    nodeA.force.y += fy;
+                    nodeB.force.x += fx;
+                    nodeB.force.y += fy;
+                }
+
+                // Closed-loop chemotactic / prey / viral steering:
+                // Motor redirects ciliary power stroke toward sensor target vector
+                // (strictly gated by active motor oscillation & paid by motor energy!).
+                if (steerWeight > 0) {
+                    const steerThrust = strokeRate * fluidCoupling * steerWeight * 80.0;
+                    const sfx = steerDx * steerThrust * 0.5;
+                    const sfy = steerDy * steerThrust * 0.5;
+                    nodeA.force.x += sfx;
+                    nodeA.force.y += sfy;
+                    nodeB.force.x += sfx;
+                    nodeB.force.y += sfy;
+
+                    // Subtle rotational torque aligning body axis with gradient
+                    const crossAlign = tx * steerDy - ty * steerDx;
+                    const torque = crossAlign * steerThrust * 0.2;
+                    const nx = -ty;
+                    const ny = tx;
+                    nodeB.force.x += nx * torque;
+                    nodeB.force.y += ny * torque;
+                    nodeA.force.x -= nx * torque;
+                    nodeA.force.y -= ny * torque;
+                }
             }
         }
 
-        // Calculate oscillation and update link target length
-        const link = agent.body.links[motor.attached_to];
-        if (link) {
-            const oscillation = Math.sin(motor.current_phase) * motor.amplitude * modulation;
-            link.target_length = link.rest_length * (1 + oscillation);
-
-            // Energy cost for motor activity
-            const energyCost = motor.energy_cost * Math.abs(oscillation) * dt * agent.movement_bonus;
-            agent.energy -= energyCost;
-        }
+        // Honest thermodynamic energy cost proportional to motor effort
+        const moveBonus = Number.isFinite(agent.movement_bonus) ? agent.movement_bonus : 1.0;
+        const energyCost = motor.energy_cost * (Math.abs(oscillation) + 0.15 * steerWeight) * dt * (1 / Math.max(0.5, moveBonus));
+        agent.energy -= energyCost;
     }
 }
 
 /**
- * Calculate spring forces using Hooke's law with damping
+ * Calculate internal spring-damper forces (Hooke's law + viscous damping)
  */
 function calculateSpringForces(agent) {
-    for (const link of agent.body.links) {
-        const nodeA = agent.body.nodes[link.node_a];
-        const nodeB = agent.body.nodes[link.node_b];
+    const links = agent.body.links;
+    const nodes = agent.body.nodes;
 
+    for (let i = 0; i < links.length; i++) {
+        const link = links[i];
+        const nodeA = nodes[link.node_a];
+        const nodeB = nodes[link.node_b];
         if (!nodeA || !nodeB) continue;
 
-        // Calculate current length and direction
         const dx = nodeB.position.x - nodeA.position.x;
         const dy = nodeB.position.y - nodeA.position.y;
         const currentLength = Math.sqrt(dx * dx + dy * dy);
+        if (currentLength < 0.0001) continue;
 
-        if (currentLength < 0.0001) continue; // Prevent division by zero
+        const invLen = 1 / currentLength;
+        const nx = dx * invLen;
+        const ny = dy * invLen;
 
-        // Normalized direction
-        const nx = dx / currentLength;
-        const ny = dy / currentLength;
-
-        // Spring force (Hooke's law)
         const targetLength = link.target_length || link.rest_length;
         const displacement = currentLength - targetLength;
         const springForce = link.stiffness * displacement;
 
-        // Damping force (relative velocity along spring axis)
-        const relVelX = nodeB.velocity.x - nodeA.velocity.x;
-        const relVelY = nodeB.velocity.y - nodeA.velocity.y;
-        const relVelAlong = relVelX * nx + relVelY * ny;
-        const dampingForce = link.damping * relVelAlong;
+        const relVelAlong = (nodeB.velocity.x - nodeA.velocity.x) * nx +
+                            (nodeB.velocity.y - nodeA.velocity.y) * ny;
+        const totalForce = springForce + link.damping * relVelAlong;
 
-        // Total force
-        const totalForce = springForce + dampingForce;
-
-        // Apply forces to nodes (Newton's third law)
         const fx = totalForce * nx;
         const fy = totalForce * ny;
 
@@ -177,20 +260,81 @@ function calculateSpringForces(agent) {
 }
 
 /**
- * Apply environmental forces (drag, viscosity)
+ * Apply physically realistic anisotropic slender-body fluid drag (Resistive Force Theory)
+ * and surface-area + quadratic node drag.
+ *
+ * Unlike isotropic mass-proportional drag (which cancels all net propulsion),
+ * slender-body normal drag > tangential drag plus directional ciliary asymmetry
+ * lets oscillating soft-body linkages genuinely paddle and swim through fluid.
  */
-function applyEnvironmentalForces(agent, dt) {
-    const viscosity = state.environment?.viscosity || CONFIG.VISCOSITY_BASE;
-    const drag = CONFIG.BASE_DRAG * (1 + viscosity);
+function applyHydrodynamicForces(agent, viscosity, flowX, flowY) {
+    const baseDrag = CONFIG.BASE_DRAG * (1 + viscosity * 2.0);
+    const nodes = agent.body.nodes;
+    const links = agent.body.links;
 
-    for (const node of agent.body.nodes) {
-        // Apply drag force (opposes velocity)
-        node.force.x -= node.velocity.x * drag * node.mass;
-        node.force.y -= node.velocity.y * drag * node.mass;
+    // 1. Anisotropic slender-body drag per link (c_perp > c_parallel + stroke asymmetry)
+    for (let i = 0; i < links.length; i++) {
+        const link = links[i];
+        const nodeA = nodes[link.node_a];
+        const nodeB = nodes[link.node_b];
+        if (!nodeA || !nodeB) continue;
 
-        // Surface friction if touching boundary
+        const dx = nodeB.position.x - nodeA.position.x;
+        const dy = nodeB.position.y - nodeA.position.y;
+        const len = Math.sqrt(dx * dx + dy * dy);
+        if (len < 0.001) continue;
+
+        const invLen = 1 / len;
+        const tx = dx * invLen;
+        const ty = dy * invLen;
+        const nx = -ty;
+        const ny = tx;
+
+        const finDrag = link.fin_drag ?? 0.2;
+        const asym = link.drag_asymmetry ?? 0;
+        const lenScale = Math.min(2.5, len * 0.05);
+
+        const cParallelBase = baseDrag * 0.35 * lenScale;
+        const cNormal = baseDrag * (1.5 + 2.2 * finDrag) * lenScale;
+
+        // Apply per-end anisotropic fluid reaction (captures flapping/sculling tails!)
+        for (let end = 0; end < 2; end++) {
+            const node = end === 0 ? nodeA : nodeB;
+            const rvx = node.velocity.x - flowX;
+            const rvy = node.velocity.y - flowY;
+
+            const vTan = rvx * tx + rvy * ty;
+            const vNorm = rvx * nx + rvy * ny;
+
+            // Asymmetric tangential drag (feathered oar / scale / cilia ratchet)
+            const asymFactor = vTan < 0 ? (1 + asym) : (1 - asym);
+            const cTan = cParallelBase * Math.max(0.15, asymFactor);
+
+            const fTan = -cTan * vTan;
+            const fNorm = -cNormal * vNorm;
+
+            node.force.x += (fTan * tx + fNorm * nx) * 0.5;
+            node.force.y += (fTan * ty + fNorm * ny) * 0.5;
+        }
+    }
+
+    // 2. Surface-area + nonlinear quadratic fluid drag on nodes (NOT mass-proportional!)
+    for (let i = 0; i < nodes.length; i++) {
+        const node = nodes[i];
+        const rvx = node.velocity.x - flowX;
+        const rvy = node.velocity.y - flowY;
+        const speed = Math.sqrt(rvx * rvx + rvy * rvy);
+
+        // Cross-sectional area scales with sqrt(mass), modulated by surface roughness/friction
+        const radius = Math.sqrt(Math.max(0.1, node.mass));
+        const nodeDrag = baseDrag * radius * (0.45 + 0.55 * (node.friction || 0.3)) * (1 + 0.02 * speed);
+
+        node.force.x -= rvx * nodeDrag;
+        node.force.y -= rvy * nodeDrag;
+
+        // Extra wall/substrate friction when touching boundary
         if (node.touching_surface) {
-            const friction = node.friction * CONFIG.SURFACE_FRICTION;
+            const friction = (node.friction || 0.3) * CONFIG.SURFACE_FRICTION;
             node.force.x -= node.velocity.x * friction;
             node.force.y -= node.velocity.y * friction;
         }
@@ -200,18 +344,18 @@ function applyEnvironmentalForces(agent, dt) {
 /**
  * Handle collisions between agents
  */
-function handleCollisions(agents) {
+function handleCollisions() {
     const pairs = collisionHash.getPotentialCollisions();
 
-    for (const [agentA, agentB] of pairs) {
+    for (let i = 0; i < pairs.length; i++) {
+        const agentA = pairs[i][0];
+        const agentB = pairs[i][1];
         if (!agentA.alive || !agentB.alive) continue;
 
-        // Check actual collision
         const dx = agentB.position.x - agentA.position.x;
         const dy = agentB.position.y - agentA.position.y;
         const distSq = dx * dx + dy * dy;
 
-        // Get combined collision radius
         const radiusA = getAgentCollisionRadius(agentA);
         const radiusB = getAgentCollisionRadius(agentB);
         const minDist = radiusA + radiusB;
@@ -220,25 +364,22 @@ function handleCollisions(agents) {
             const dist = Math.sqrt(distSq);
             const overlap = minDist - dist;
 
-            // Normalized collision direction
             const nx = dx / dist;
             const ny = dy / dist;
-
-            // Push agents apart (proportional to overlap)
             const pushForce = overlap * CONFIG.COLLISION_RESPONSE * 10;
 
-            // Apply force to all nodes of each agent
-            const forcePerNodeA = pushForce / agentA.body.nodes.length;
-            const forcePerNodeB = pushForce / agentB.body.nodes.length;
+            const nodesA = agentA.body.nodes;
+            const nodesB = agentB.body.nodes;
+            const forcePerNodeA = pushForce / nodesA.length;
+            const forcePerNodeB = pushForce / nodesB.length;
 
-            for (const node of agentA.body.nodes) {
-                node.force.x -= nx * forcePerNodeA;
-                node.force.y -= ny * forcePerNodeA;
+            for (let k = 0; k < nodesA.length; k++) {
+                nodesA[k].force.x -= nx * forcePerNodeA;
+                nodesA[k].force.y -= ny * forcePerNodeA;
             }
-
-            for (const node of agentB.body.nodes) {
-                node.force.x += nx * forcePerNodeB;
-                node.force.y += ny * forcePerNodeB;
+            for (let k = 0; k < nodesB.length; k++) {
+                nodesB[k].force.x += nx * forcePerNodeB;
+                nodesB[k].force.y += ny * forcePerNodeB;
             }
         }
     }
@@ -248,16 +389,19 @@ function handleCollisions(agents) {
  * Get collision radius for an agent
  */
 function getAgentCollisionRadius(agent) {
-    let maxDist = 0;
+    let maxDistSq = 0;
+    const ax = agent.position.x;
+    const ay = agent.position.y;
+    const nodes = agent.body.nodes;
 
-    for (const node of agent.body.nodes) {
-        const dx = node.position.x - agent.position.x;
-        const dy = node.position.y - agent.position.y;
-        const dist = Math.sqrt(dx * dx + dy * dy);
-        if (dist > maxDist) maxDist = dist;
+    for (let i = 0; i < nodes.length; i++) {
+        const dx = nodes[i].position.x - ax;
+        const dy = nodes[i].position.y - ay;
+        const dSq = dx * dx + dy * dy;
+        if (dSq > maxDistSq) maxDistSq = dSq;
     }
 
-    return maxDist + CONFIG.COLLISION_RADIUS;
+    return Math.sqrt(maxDistSq) + CONFIG.COLLISION_RADIUS;
 }
 
 /**
@@ -265,52 +409,46 @@ function getAgentCollisionRadius(agent) {
  */
 function integrate(agent, dt) {
     const maxSpeed = CONFIG.PHYSICS_MAX_SPEED || 10;
+    const maxSpeedSq = maxSpeed * maxSpeed;
+    const movementMultiplier = Number.isFinite(agent.movement_bonus) ? agent.movement_bonus : 1;
+    const bonusScale = movementMultiplier > 1 ? 1 + (movementMultiplier - 1) * 0.01 : 1;
+    const nodes = agent.body.nodes;
 
-    for (const node of agent.body.nodes) {
-        // Guard against non-finite or near-zero mass/forces
+    for (let i = 0; i < nodes.length; i++) {
+        const node = nodes[i];
         const safeMass = (Number.isFinite(node.mass) && node.mass > 0.05) ? node.mass : 1.0;
         const fx = Number.isFinite(node.force.x) ? node.force.x : 0;
         const fy = Number.isFinite(node.force.y) ? node.force.y : 0;
 
-        // Calculate acceleration (F = ma, so a = F/m)
-        const ax = fx / safeMass;
-        const ay = fy / safeMass;
-
-        // Update velocity (semi-implicit Euler)
         const vx0 = Number.isFinite(node.velocity.x) ? node.velocity.x : 0;
         const vy0 = Number.isFinite(node.velocity.y) ? node.velocity.y : 0;
-        node.velocity.x = vx0 + ax * dt;
-        node.velocity.y = vy0 + ay * dt;
+        let vx = (vx0 + (fx / safeMass) * dt) * bonusScale;
+        let vy = (vy0 + (fy / safeMass) * dt) * bonusScale;
 
-        // Apply movement bonus from cooperation/symbiosis
-        const movementMultiplier = Number.isFinite(agent.movement_bonus) ? agent.movement_bonus : 1;
-        node.velocity.x *= movementMultiplier > 1 ? 1 + (movementMultiplier - 1) * 0.01 : 1;
-        node.velocity.y *= movementMultiplier > 1 ? 1 + (movementMultiplier - 1) * 0.01 : 1;
-
-        // Clamp velocity to max speed
-        const speed = Math.sqrt(node.velocity.x ** 2 + node.velocity.y ** 2);
-        if (speed > maxSpeed) {
-            const factor = maxSpeed / speed;
-            node.velocity.x *= factor;
-            node.velocity.y *= factor;
+        const speedSq = vx * vx + vy * vy;
+        if (speedSq > maxSpeedSq) {
+            const factor = maxSpeed / Math.sqrt(speedSq);
+            vx *= factor;
+            vy *= factor;
         }
 
-        // Store old position for barrier checking
+        node.velocity.x = vx;
+        node.velocity.y = vy;
+
         const oldX = node.position.x;
         const oldY = node.position.y;
+        const newX = oldX + vx * dt;
+        const newY = oldY + vy * dt;
 
-        // Update position
-        node.position.x += node.velocity.x * dt;
-        node.position.y += node.velocity.y * dt;
-
-        // Check for geographic barrier crossing (allopatric speciation)
-        const barrierCheck = checkBarrierCrossing(oldX, oldY, node.position.x, node.position.y);
+        const barrierCheck = checkBarrierCrossing(oldX, oldY, newX, newY);
         if (barrierCheck.blocked) {
-            // Barrier blocks movement - revert position and reflect velocity
             node.position.x = oldX;
             node.position.y = oldY;
-            node.velocity.x *= -0.5;  // Partial bounce
-            node.velocity.y *= -0.5;
+            node.velocity.x = -vx * 0.5;
+            node.velocity.y = -vy * 0.5;
+        } else {
+            node.position.x = newX;
+            node.position.y = newY;
         }
     }
 }
@@ -320,35 +458,31 @@ function integrate(agent, dt) {
  */
 function enforceBoundaries(agent) {
     const margin = 2;
-    const bounce = 0.3; // Coefficient of restitution
+    const bounce = 0.3;
+    const maxX = CONFIG.WORLD_WIDTH - margin;
+    const maxY = CONFIG.WORLD_HEIGHT - margin;
+    const nodes = agent.body.nodes;
 
-    for (const node of agent.body.nodes) {
+    for (let i = 0; i < nodes.length; i++) {
+        const node = nodes[i];
         node.touching_surface = false;
 
-        // Left boundary
         if (node.position.x < margin) {
             node.position.x = margin;
             node.velocity.x *= -bounce;
             node.touching_surface = true;
-        }
-
-        // Right boundary
-        if (node.position.x > CONFIG.WORLD_WIDTH - margin) {
-            node.position.x = CONFIG.WORLD_WIDTH - margin;
+        } else if (node.position.x > maxX) {
+            node.position.x = maxX;
             node.velocity.x *= -bounce;
             node.touching_surface = true;
         }
 
-        // Top boundary
         if (node.position.y < margin) {
             node.position.y = margin;
             node.velocity.y *= -bounce;
             node.touching_surface = true;
-        }
-
-        // Bottom boundary
-        if (node.position.y > CONFIG.WORLD_HEIGHT - margin) {
-            node.position.y = CONFIG.WORLD_HEIGHT - margin;
+        } else if (node.position.y > maxY) {
+            node.position.y = maxY;
             node.velocity.y *= -bounce;
             node.touching_surface = true;
         }
@@ -366,7 +500,8 @@ function updateAgentCenter(agent) {
     let vx = 0, vy = 0;
     let totalMass = 0;
 
-    for (const node of nodes) {
+    for (let i = 0; i < nodes.length; i++) {
+        const node = nodes[i];
         const mass = node.mass;
         cx += node.position.x * mass;
         cy += node.position.y * mass;
@@ -376,10 +511,11 @@ function updateAgentCenter(agent) {
     }
 
     if (totalMass > 0) {
-        agent.position.x = cx / totalMass;
-        agent.position.y = cy / totalMass;
-        agent.velocity.x = vx / totalMass;
-        agent.velocity.y = vy / totalMass;
+        const invMass = 1 / totalMass;
+        agent.position.x = cx * invMass;
+        agent.position.y = cy * invMass;
+        agent.velocity.x = vx * invMass;
+        agent.velocity.y = vy * invMass;
     }
 }
 
@@ -388,32 +524,32 @@ function updateAgentCenter(agent) {
  */
 export function applyForceToAgent(agent, fx, fy) {
     if (!agent.alive || agent.body.nodes.length === 0) return;
+    if (!Number.isFinite(fx) || !Number.isFinite(fy)) return;
 
-    const forcePerNode = {
-        x: fx / agent.body.nodes.length,
-        y: fy / agent.body.nodes.length
-    };
+    const nodes = agent.body.nodes;
+    const perNodeX = fx / nodes.length;
+    const perNodeY = fy / nodes.length;
 
-    for (const node of agent.body.nodes) {
-        node.force.x += forcePerNode.x;
-        node.force.y += forcePerNode.y;
+    for (let i = 0; i < nodes.length; i++) {
+        nodes[i].force.x += perNodeX;
+        nodes[i].force.y += perNodeY;
     }
 }
 
 /**
- * Apply impulse to agent (instant velocity change)
+ * Apply impulse to agent (instant velocity change across soft-body nodes)
  */
 export function applyImpulseToAgent(agent, ix, iy) {
     if (!agent.alive || agent.body.nodes.length === 0) return;
+    if (!Number.isFinite(ix) || !Number.isFinite(iy)) return;
 
-    const impulsePerNode = {
-        x: ix / agent.body.nodes.length,
-        y: iy / agent.body.nodes.length
-    };
+    const nodes = agent.body.nodes;
+    const perNodeX = ix / nodes.length;
+    const perNodeY = iy / nodes.length;
 
-    for (const node of agent.body.nodes) {
-        node.velocity.x += impulsePerNode.x;
-        node.velocity.y += impulsePerNode.y;
+    for (let i = 0; i < nodes.length; i++) {
+        nodes[i].velocity.x += perNodeX;
+        nodes[i].velocity.y += perNodeY;
     }
 }
 
@@ -425,113 +561,218 @@ export function getCollisionHash() {
 }
 
 /**
- * Update sensors based on environment and nearby entities
+ * Update all sensors on an agent with both scalar intensity AND directional vector
+ * for closed-loop chemotaxis, quorum sensing, prey pursuit, and threat avoidance.
  */
 export function updateSensors(agent, environment, nearbyAgents) {
-    for (const sensor of agent.body.sensors) {
+    const ax = agent.position.x;
+    const ay = agent.position.y;
+    const sensors = agent.body.sensors;
+
+    // Cooperating / communicating agents emit quorum-sensing pheromones
+    const comm = agent.genome.social?.communication;
+    if (comm && comm.signal_emission > 0.2 && state.tick % 4 === 0) {
+        emitSignal(ax, ay, comm.signal_emission * 0.08);
+    }
+
+    for (let i = 0; i < sensors.length; i++) {
+        const sensor = sensors[i];
         sensor.current_value = 0;
+        sensor.dir_x = 0;
+        sensor.dir_y = 0;
+        const range = sensor.range || 60;
+        const rangeSq = range * range;
 
         switch (sensor.type) {
-            case 'chemical':
-                // Detect chemical gradient (placeholder - environment system will provide this)
-                if (environment?.getGradient) {
-                    const gradient = environment.getGradient(agent.position, sensor.target);
-                    sensor.current_value = gradient?.strength || 0;
-                }
-                break;
+            case 'chemical': {
+                // Sample real chemical gradient from environment.js
+                const resourceTarget = (sensor.target === 'living_agent' || sensor.target === 'dead_agent')
+                    ? (agent.genome.metabolism?.primary_food || 'chemical_A')
+                    : (sensor.target || 'chemical_A');
+                const grad = getGradient(agent.position, resourceTarget);
+                let val = grad.strength || 0;
+                let gx = grad.x || 0;
+                let gy = grad.y || 0;
 
-            case 'thermal':
-                // Detect temperature
-                const temp = environment?.temperature || 0.5;
-                sensor.current_value = temp * sensor.sensitivity;
-                break;
-
-            case 'proximity':
-                // Detect nearby agents
-                let nearestDist = sensor.range;
-                for (const other of nearbyAgents) {
-                    if (other === agent) continue;
-                    const dist = distance(agent.position, other.position);
-                    if (dist < nearestDist) {
-                        nearestDist = dist;
+                // Also sense nearest high-value food particle within range (chemotaxis toward food!)
+                let bestFoodDistSq = rangeSq;
+                let bestFood = null;
+                const foods = state.foodParticles;
+                for (let f = 0; f < foods.length; f++) {
+                    const food = foods[f];
+                    const dx = food.position.x - ax;
+                    const dy = food.position.y - ay;
+                    const dSq = dx * dx + dy * dy;
+                    if (dSq < bestFoodDistSq && dSq > 0.01) {
+                        bestFoodDistSq = dSq;
+                        bestFood = food;
                     }
                 }
-                sensor.current_value = 1 - (nearestDist / sensor.range);
-                break;
+                if (bestFood) {
+                    const d = Math.sqrt(bestFoodDistSq);
+                    const foodPull = 1 - d / range;
+                    gx = gx * 0.35 + ((bestFood.position.x - ax) / d) * 0.65;
+                    gy = gy * 0.35 + ((bestFood.position.y - ay) / d) * 0.65;
+                    const gLen = Math.sqrt(gx * gx + gy * gy) || 1;
+                    gx /= gLen;
+                    gy /= gLen;
+                    val = Math.max(val, foodPull);
+                }
 
-            case 'kin':
-                // Detect kin (same species)
+                sensor.current_value = val;
+                sensor.dir_x = gx;
+                sensor.dir_y = gy;
+                break;
+            }
+
+            case 'thermal': {
+                const temp = environment?.temperature ?? 0.5;
+                const optimal = agent.genome.metabolism?.efficiency ?? 0.5;
+                sensor.current_value = Math.min(1, Math.abs(temp - optimal) * 2);
+                break;
+            }
+
+            case 'proximity': {
+                let nearestDistSq = rangeSq;
+                let ndx = 0, ndy = 0;
+                for (let j = 0; j < nearbyAgents.length; j++) {
+                    const other = nearbyAgents[j];
+                    if (other === agent || !other.alive) continue;
+                    const dx = other.position.x - ax;
+                    const dy = other.position.y - ay;
+                    const dSq = dx * dx + dy * dy;
+                    if (dSq < nearestDistSq && dSq > 0.01) {
+                        nearestDistSq = dSq;
+                        ndx = dx;
+                        ndy = dy;
+                    }
+                }
+                if (nearestDistSq < rangeSq) {
+                    const d = Math.sqrt(nearestDistSq);
+                    sensor.current_value = 1 - d / range;
+                    sensor.dir_x = ndx / d;
+                    sensor.dir_y = ndy / d;
+                }
+                break;
+            }
+
+            case 'kin': {
                 let kinCount = 0;
-                for (const other of nearbyAgents) {
-                    if (other === agent) continue;
-                    const dist = distance(agent.position, other.position);
-                    if (dist <= sensor.range) {
-                        const markerDiff = Math.abs(
-                            agent.genome.species_marker - other.genome.species_marker
-                        );
-                        if (markerDiff < CONFIG.KIN_RECOGNITION_THRESHOLD) {
+                let sumX = 0, sumY = 0;
+                const myMarker = agent.genome.species_marker;
+                for (let j = 0; j < nearbyAgents.length; j++) {
+                    const other = nearbyAgents[j];
+                    if (other === agent || !other.alive) continue;
+                    const dx = other.position.x - ax;
+                    const dy = other.position.y - ay;
+                    const dSq = dx * dx + dy * dy;
+                    if (dSq <= rangeSq && dSq > 0.01) {
+                        if (Math.abs(myMarker - other.genome.species_marker) < CONFIG.KIN_RECOGNITION_THRESHOLD) {
                             kinCount++;
+                            sumX += dx;
+                            sumY += dy;
                         }
                     }
                 }
-                sensor.current_value = Math.min(1, kinCount / 5);
+                if (kinCount > 0) {
+                    const d = Math.sqrt(sumX * sumX + sumY * sumY) || 1;
+                    sensor.current_value = Math.min(1, kinCount / 5);
+                    sensor.dir_x = sumX / d;
+                    sensor.dir_y = sumY / d;
+                }
                 break;
+            }
 
-            case 'viral':
-                // Detect nearby viruses
+            case 'viral': {
+                // Threat avoidance: steer AWAY from nearest virus!
                 let virusCount = 0;
-                for (const virus of state.viruses) {
-                    const dist = distance(agent.position, virus.position);
-                    if (dist <= sensor.range) {
+                let repX = 0, repY = 0;
+                const viruses = state.viruses;
+                for (let v = 0; v < viruses.length; v++) {
+                    const virus = viruses[v];
+                    const dx = ax - virus.position.x;
+                    const dy = ay - virus.position.y;
+                    const dSq = dx * dx + dy * dy;
+                    if (dSq <= rangeSq && dSq > 0.01) {
+                        const invD = 1 / Math.sqrt(dSq);
                         virusCount++;
+                        repX += dx * invD;
+                        repY += dy * invD;
                     }
                 }
-                sensor.current_value = Math.min(1, virusCount / 3);
+                if (virusCount > 0) {
+                    const d = Math.sqrt(repX * repX + repY * repY) || 1;
+                    sensor.current_value = Math.min(1, virusCount / 3);
+                    sensor.dir_x = repX / d;
+                    sensor.dir_y = repY / d;
+                }
                 break;
+            }
 
-            case 'signal':
-                // Detect communication signals (placeholder)
-                sensor.current_value = 0;
+            case 'signal': {
+                // Real quorum-sensing pheromone field gradient!
+                const sig = getSignalGradient(agent.position);
+                sensor.current_value = sig.strength;
+                sensor.dir_x = sig.x;
+                sensor.dir_y = sig.y;
                 break;
+            }
 
-            case 'prey':
-                // Detect potential prey (living agents or corpses based on target)
+            case 'prey': {
                 let preySignal = 0;
+                let bestDx = 0, bestDy = 0;
                 const target = sensor.target || 'both';
+                const myNodes = agent.genome.nodes.length;
 
-                // Detect living agents as prey
                 if (target === 'living' || target === 'both') {
-                    for (const other of nearbyAgents) {
+                    for (let j = 0; j < nearbyAgents.length; j++) {
+                        const other = nearbyAgents[j];
                         if (other === agent || !other.alive) continue;
-                        const dist = distance(agent.position, other.position);
-                        if (dist <= sensor.range) {
-                            // Stronger signal for weaker/smaller prey
-                            const sizeRatio = agent.genome.nodes.length / other.genome.nodes.length;
+                        const dx = other.position.x - ax;
+                        const dy = other.position.y - ay;
+                        const dSq = dx * dx + dy * dy;
+                        if (dSq <= rangeSq && dSq > 0.01) {
+                            const d = Math.sqrt(dSq);
+                            const sizeRatio = myNodes / other.genome.nodes.length;
                             const energyRatio = agent.energy / (other.energy + 1);
-                            const preyValue = Math.min(1, (sizeRatio + energyRatio) / 2);
-                            preySignal = Math.max(preySignal, preyValue * (1 - dist / sensor.range));
+                            const preyValue = Math.min(1, (sizeRatio + energyRatio) * 0.5) * (1 - d / range);
+                            if (preyValue > preySignal) {
+                                preySignal = preyValue;
+                                bestDx = dx / d;
+                                bestDy = dy / d;
+                            }
                         }
                     }
                 }
 
-                // Detect corpses
                 if (target === 'dead' || target === 'both') {
-                    for (const corpse of state.corpses) {
+                    const corpses = state.corpses;
+                    for (let c = 0; c < corpses.length; c++) {
+                        const corpse = corpses[c];
                         if (corpse.energy <= 0) continue;
-                        const dist = distance(agent.position, corpse.position);
-                        if (dist <= sensor.range) {
-                            const corpseValue = Math.min(1, corpse.energy / 50);
-                            preySignal = Math.max(preySignal, corpseValue * (1 - dist / sensor.range));
+                        const dx = corpse.position.x - ax;
+                        const dy = corpse.position.y - ay;
+                        const dSq = dx * dx + dy * dy;
+                        if (dSq <= rangeSq && dSq > 0.01) {
+                            const d = Math.sqrt(dSq);
+                            const corpseValue = Math.min(1, corpse.energy / 50) * (1 - d / range);
+                            if (corpseValue > preySignal) {
+                                preySignal = corpseValue;
+                                bestDx = dx / d;
+                                bestDy = dy / d;
+                            }
                         }
                     }
                 }
 
                 sensor.current_value = preySignal;
+                sensor.dir_x = bestDx;
+                sensor.dir_y = bestDy;
                 break;
+            }
         }
 
-        // Apply sensitivity
-        sensor.current_value *= sensor.sensitivity;
+        sensor.current_value = Math.min(2, sensor.current_value * (sensor.sensitivity || 1));
     }
 }
 
@@ -540,9 +781,11 @@ export function updateSensors(agent, environment, nearbyAgents) {
  */
 export function getKineticEnergy(agent) {
     let ke = 0;
-    for (const node of agent.body.nodes) {
-        const speedSq = node.velocity.x ** 2 + node.velocity.y ** 2;
-        ke += 0.5 * node.mass * speedSq;
+    const nodes = agent.body.nodes;
+    for (let i = 0; i < nodes.length; i++) {
+        const vx = nodes[i].velocity.x;
+        const vy = nodes[i].velocity.y;
+        ke += 0.5 * nodes[i].mass * (vx * vx + vy * vy);
     }
     return ke;
 }
@@ -552,18 +795,17 @@ export function getKineticEnergy(agent) {
  */
 export function getPotentialEnergy(agent) {
     let pe = 0;
-    for (const link of agent.body.links) {
-        const nodeA = agent.body.nodes[link.node_a];
-        const nodeB = agent.body.nodes[link.node_b];
-
+    const links = agent.body.links;
+    const nodes = agent.body.nodes;
+    for (let i = 0; i < links.length; i++) {
+        const link = links[i];
+        const nodeA = nodes[link.node_a];
+        const nodeB = nodes[link.node_b];
         if (!nodeA || !nodeB) continue;
 
         const dx = nodeB.position.x - nodeA.position.x;
         const dy = nodeB.position.y - nodeA.position.y;
-        const currentLength = Math.sqrt(dx * dx + dy * dy);
-        const displacement = currentLength - link.rest_length;
-
-        // PE = 0.5 * k * x^2
+        const displacement = Math.sqrt(dx * dx + dy * dy) - link.rest_length;
         pe += 0.5 * link.stiffness * displacement * displacement;
     }
     return pe;
@@ -573,9 +815,11 @@ export function getPotentialEnergy(agent) {
  * Check if physics is stable (no NaN values)
  */
 export function isPhysicsStable(agent) {
-    for (const node of agent.body.nodes) {
-        if (isNaN(node.position.x) || isNaN(node.position.y) ||
-            isNaN(node.velocity.x) || isNaN(node.velocity.y)) {
+    const nodes = agent.body.nodes;
+    for (let i = 0; i < nodes.length; i++) {
+        const n = nodes[i];
+        if (!Number.isFinite(n.position.x) || !Number.isFinite(n.position.y) ||
+            !Number.isFinite(n.velocity.x) || !Number.isFinite(n.velocity.y)) {
             return false;
         }
     }
@@ -586,10 +830,9 @@ export function isPhysicsStable(agent) {
  * Reset physics state for an agent (emergency recovery)
  */
 export function resetPhysicsState(agent) {
-    const centerX = agent.position.x || CONFIG.WORLD_WIDTH / 2;
-    const centerY = agent.position.y || CONFIG.WORLD_HEIGHT / 2;
+    const centerX = Number.isFinite(agent.position.x) ? agent.position.x : CONFIG.WORLD_WIDTH / 2;
+    const centerY = Number.isFinite(agent.position.y) ? agent.position.y : CONFIG.WORLD_HEIGHT / 2;
 
-    // Reset nodes to genome positions around center
     for (let i = 0; i < agent.body.nodes.length; i++) {
         const genomeNode = agent.genome.nodes[i];
         if (genomeNode) {
@@ -602,12 +845,9 @@ export function resetPhysicsState(agent) {
         agent.body.nodes[i].force.y = 0;
     }
 
-    // Reset link target lengths
     for (const link of agent.body.links) {
         link.target_length = link.rest_length;
     }
-
-    // Reset motor phases
     for (const motor of agent.body.motors) {
         motor.current_phase = motor.phase_offset;
     }

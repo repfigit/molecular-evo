@@ -24,6 +24,11 @@ import { createAgent, shouldDie, killAgent, createOffspringLineage } from '../co
 import { addOrganicMatter } from './environment.js';
 import { updateSpeciesTracking } from '../core/species.js';
 import { createCorpse } from './corpse.js';
+import { releaseDNAFragments } from './hgt.js';
+import { inheritImmunity } from './immunity.js';
+import { calculateEpistaticFitness } from './epistasis.js';
+import { getRedQueenSexBonus } from './coevolution.js';
+import { recordReproduction, recordLineage } from './population-genetics.js';
 import { random } from '../utils/rng.js';
 
 /**
@@ -88,6 +93,11 @@ function processDeaths(agents) {
 
             killAgent(agent);
             deaths.push(agent);
+
+            // Release free DNA fragments & plasmids on lysis/death for HGT transformation
+            if (CONFIG.ENABLE_HGT && agent.genome.hgt?.dna_release_on_death !== false) {
+                releaseDNAFragments(agent);
+            }
 
             // Also release some organic matter to environment
             if (state.environment && !wasEaten) {
@@ -205,9 +215,16 @@ export function calculateFitness(agent) {
         fitness += CONFIG.FITNESS_WEIGHTS.symbiosis;
     }
 
-    // Immunity bonus
-    if (agent.genome.viral?.crispr_memory?.length > 0) {
-        fitness += agent.genome.viral.crispr_memory.length * CONFIG.FITNESS_WEIGHTS.immunity;
+    // Immunity bonus (CRISPR spacers + adaptive memory)
+    const crisprCount = agent.genome.crispr?.memory?.length || agent.genome.viral?.crispr_memory?.length || 0;
+    if (crisprCount > 0) {
+        fitness += crisprCount * CONFIG.FITNESS_WEIGHTS.immunity * 2.5;
+    }
+
+    // Epistatic gene-interaction landscape modulation
+    const epistaticMod = calculateEpistaticFitness(agent.genome);
+    if (Number.isFinite(epistaticMod)) {
+        fitness += epistaticMod * 8;
     }
 
     // === NEW: BIOLOGICAL REALISM IMPROVEMENTS ===
@@ -306,8 +323,10 @@ function processReproduction(eligible) {
 
     for (const parent of eligible) {
         // Decide reproduction type based on parent's evolved sexual tendency
-        // (Red Queen hypothesis: sex should evolve under parasite pressure)
-        const sexualChance = parent.genome.metabolism.sexual_tendency ?? CONFIG.SEXUAL_REPRODUCTION_RATE ?? 0.3;
+        // + Red Queen coevolutionary pressure from viral/predator antagonists
+        const baseSexualChance = parent.genome.metabolism.sexual_tendency ?? CONFIG.SEXUAL_REPRODUCTION_RATE ?? 0.3;
+        const redQueenBonus = getRedQueenSexBonus(parent) || 0;
+        const sexualChance = Math.min(0.95, baseSexualChance + redQueenBonus);
         const useSexual = random() < sexualChance;
 
         if (useSexual) {
@@ -499,26 +518,32 @@ function asexualReproduction(parent) {
     // Create offspring lineage for Hamilton's Rule kin selection
     const offspringLineage = createOffspringLineage([parent], state.generation);
 
-    // Create offspring with lineage information
+    // Position near parent BEFORE createAgent so body nodes spawn at the true birthplace!
+    const angle = random() * Math.PI * 2;
+    const spawnDist = 18 + random() * 12;
+    const spawnX = Math.max(10, Math.min(CONFIG.WORLD_WIDTH - 10, parent.position.x + Math.cos(angle) * spawnDist));
+    const spawnY = Math.max(10, Math.min(CONFIG.WORLD_HEIGHT - 10, parent.position.y + Math.sin(angle) * spawnDist));
+
+    // Create offspring with lineage & true spatial birthplace
     const offspring = createAgent(childGenome, {
+        position: { x: spawnX, y: spawnY },
         parent_ids: offspringLineage.parent_ids,
         ancestor_chain: offspringLineage.ancestor_chain,
         generation_born: offspringLineage.generation_born
     });
 
-    // Position near parent
-    const angle = random() * Math.PI * 2;
-    const spawnDist = 20 + random() * 10;
-    offspring.position.x = parent.position.x + Math.cos(angle) * spawnDist;
-    offspring.position.y = parent.position.y + Math.sin(angle) * spawnDist;
-
-    // Clamp to world bounds
-    offspring.position.x = Math.max(10, Math.min(CONFIG.WORLD_WIDTH - 10, offspring.position.x));
-    offspring.position.y = Math.max(10, Math.min(CONFIG.WORLD_HEIGHT - 10, offspring.position.y));
-
     // Give initial energy based on life history investment
     offspring.energy = energyPerChild;
-    offspring.startPosition = { x: offspring.position.x, y: offspring.position.y };
+    offspring.startPosition = { x: spawnX, y: spawnY };
+
+    // Inherit CRISPR spacers & passive maternal immunity
+    if (CONFIG.ENABLE_IMMUNITY) {
+        inheritImmunity(parent, offspring);
+    }
+
+    // Track population genetics lineage & Muller's ratchet asexual count
+    recordReproduction(parent.id, offspring.id, false);
+    recordLineage(offspring.id, parent.id, state.tick);
 
     return offspring;
 }
@@ -597,28 +622,34 @@ function sexualReproduction(parent1, parent2) {
     // Create offspring lineage for Hamilton's Rule kin selection
     const offspringLineage = createOffspringLineage([parent1, parent2], state.generation);
 
-    // Create offspring with lineage information
+    // Position between parents BEFORE createAgent so body nodes spawn locally!
+    const spawnX = Math.max(10, Math.min(CONFIG.WORLD_WIDTH - 10,
+        (parent1.position.x + parent2.position.x) * 0.5 + (random() - 0.5) * 20
+    ));
+    const spawnY = Math.max(10, Math.min(CONFIG.WORLD_HEIGHT - 10,
+        (parent1.position.y + parent2.position.y) * 0.5 + (random() - 0.5) * 20
+    ));
+
+    // Create offspring with lineage & true spatial birthplace
     const offspring = createAgent(childGenome, {
+        position: { x: spawnX, y: spawnY },
         parent_ids: offspringLineage.parent_ids,
         ancestor_chain: offspringLineage.ancestor_chain,
         generation_born: offspringLineage.generation_born
     });
 
-    // Position between parents
-    offspring.position.x = (parent1.position.x + parent2.position.x) / 2;
-    offspring.position.y = (parent1.position.y + parent2.position.y) / 2;
-
-    // Add some randomness
-    offspring.position.x += (random() - 0.5) * 20;
-    offspring.position.y += (random() - 0.5) * 20;
-
-    // Clamp to world bounds
-    offspring.position.x = Math.max(10, Math.min(CONFIG.WORLD_WIDTH - 10, offspring.position.x));
-    offspring.position.y = Math.max(10, Math.min(CONFIG.WORLD_HEIGHT - 10, offspring.position.y));
-
     // Give initial energy based on life history investment
     offspring.energy = energyPerChild;
-    offspring.startPosition = { x: offspring.position.x, y: offspring.position.y };
+    offspring.startPosition = { x: spawnX, y: spawnY };
+
+    // Inherit CRISPR spacers & passive maternal immunity from both parents
+    if (CONFIG.ENABLE_IMMUNITY) {
+        inheritImmunity(parent1, offspring, parent2);
+    }
+
+    // Track population genetics lineage (sexual recombination resets Muller's ratchet!)
+    recordReproduction(parent1.id, offspring.id, true);
+    recordLineage(offspring.id, parent1.id, state.tick);
 
     // === POST-ZYGOTIC BARRIER: Hybrid fitness penalty ===
     // Hybrids between genetically distant parents suffer reduced fitness

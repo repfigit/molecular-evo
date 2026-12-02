@@ -103,8 +103,8 @@ function canReceive(agent) {
  * Attempt conjugation between donor and recipient
  */
 function tryConjugation(donor, recipient, dt) {
-    // Calculate transfer probability
-    let probability = (donor.genome.hgt.donor_willingness || 0.3) * dt;
+    // Calculate transfer probability (calibrated for dt=0.016 contact ticks)
+    let probability = (donor.genome.hgt.donor_willingness || 0.3) * dt * 14.0;
 
     // Bonus for same species
     if (isSameSpecies(donor.genome, recipient.genome)) {
@@ -184,20 +184,28 @@ function selectPlasmidForTransfer(donor) {
  * Process transformation (uptake from environment)
  */
 function processTransformation(agents, dt) {
-    if (state.dnaFragments.length === 0) return;
+    const fragments = state.dnaFragments;
+    if (fragments.length === 0) return;
 
-    for (const agent of agents) {
+    const range = CONFIG.TRANSFORMATION_RANGE || 28;
+    const rangeSq = range * range;
+
+    for (let i = 0; i < agents.length; i++) {
+        const agent = agents[i];
         if (!agent.alive) continue;
         if ((agent.genome.hgt.recipient_openness || 0.5) < 0.1) continue;
 
-        // Check for nearby DNA fragments
-        const nearbyFragments = state.dnaFragments.filter(frag => {
-            const dist = distance(agent.position, frag.position);
-            return dist < CONFIG.TRANSFORMATION_RANGE;
-        });
+        const ax = agent.position.x;
+        const ay = agent.position.y;
 
-        for (const fragment of nearbyFragments) {
-            tryTransformation(agent, fragment, dt);
+        for (let f = fragments.length - 1; f >= 0; f--) {
+            const frag = fragments[f];
+            if (!frag || frag.integrity <= 0) continue;
+            const dx = frag.position.x - ax;
+            const dy = frag.position.y - ay;
+            if (dx * dx + dy * dy < rangeSq) {
+                tryTransformation(agent, frag, dt);
+            }
         }
     }
 }
@@ -206,9 +214,11 @@ function processTransformation(agents, dt) {
  * Attempt transformation (DNA uptake)
  */
 function tryTransformation(agent, fragment, dt) {
-    // Probability based on recipient openness
-    const probability = (agent.genome.hgt.recipient_openness || 0.5) * CONFIG.TRANSFORMATION_RATE * dt;
+    // Probability based on recipient openness (calibrated for dt=0.016)
+    const probability = (agent.genome.hgt.recipient_openness || 0.5) * CONFIG.TRANSFORMATION_RATE * dt * 28.0;
     if (random() > probability) return;
+
+    let absorbed = false;
 
     // Check fragment type
     if (fragment.type === 'plasmid' && fragment.plasmid) {
@@ -217,30 +227,42 @@ function tryTransformation(agent, fragment, dt) {
             const uptakePlasmid = clonePlasmid(fragment.plasmid);
             agent.genome.hgt.plasmids = agent.genome.hgt.plasmids || [];
             agent.genome.hgt.plasmids.push(uptakePlasmid);
+            absorbed = true;
 
             logEvent('transformation', {
                 agent: agent.id,
                 fragmentType: 'plasmid',
                 plasmidType: fragment.plasmid.type
             });
-
-            // Remove fragment
-            const idx = state.dnaFragments.indexOf(fragment);
-            if (idx >= 0) state.dnaFragments.splice(idx, 1);
         }
     } else if (fragment.type === 'gene') {
-        // Integrate gene fragment (simplified)
+        // Integrate gene fragment (and occasionally circularize into a new mobile plasmid!)
         integrateGeneFragment(agent, fragment);
+        absorbed = true;
 
-        // Remove fragment
-        const idx = state.dnaFragments.indexOf(fragment);
-        if (idx >= 0) state.dnaFragments.splice(idx, 1);
+        const plasmids = agent.genome.hgt.plasmids || (agent.genome.hgt.plasmids = []);
+        if (plasmids.length < CONFIG.MAX_PLASMIDS && random() < 0.12) {
+            const typeMap = {
+                metabolism: PLASMID_TYPES.METABOLIC,
+                social: PLASMID_TYPES.SOCIAL,
+                immunity: PLASMID_TYPES.RESISTANCE
+            };
+            plasmids.push(createPlasmid({
+                type: typeMap[fragment.trait] || PLASMID_TYPES.CONJUGATIVE,
+                origin: 'transformation'
+            }));
+        }
     }
 
-    // Visual event
-    addHGTEvent('transformation', null, agent, {
-        fragmentType: fragment.type
-    });
+    if (absorbed) {
+        fragment.integrity = 0;
+        const idx = state.dnaFragments.indexOf(fragment);
+        if (idx >= 0) state.dnaFragments.splice(idx, 1);
+
+        addHGTEvent('transformation', null, agent, {
+            fragmentType: fragment.type
+        });
+    }
 }
 
 /**
@@ -304,6 +326,9 @@ function updateDNAFragments(dt) {
  * Release DNA fragments when agent dies
  */
 export function releaseDNAFragments(agent) {
+    // Cap free DNA pool to protect performance while keeping transformation active
+    if (state.dnaFragments.length >= 160) return;
+
     // Release plasmids
     if (agent.genome.hgt?.plasmids) {
         for (const plasmid of agent.genome.hgt.plasmids) {

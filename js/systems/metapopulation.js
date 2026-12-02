@@ -716,6 +716,22 @@ export function getHabitatPatches() {
 }
 
 /**
+ * Restore habitat patches from a saved snapshot and rebuild lookup grid
+ */
+export function setHabitatPatches(patches) {
+    habitatPatches = Array.isArray(patches)
+        ? patches.map(p => {
+            const copy = JSON.parse(JSON.stringify(p));
+            copy.species_composition = new Map(Array.isArray(p.species_composition_entries) ? p.species_composition_entries : []);
+            delete copy.species_composition_entries;
+            return copy;
+        })
+        : [];
+    patchGrid = habitatPatches.length > 0 ? new PatchGrid(habitatPatches, patchGridCellSize) : null;
+    return habitatPatches;
+}
+
+/**
  * Reset metapopulation system
  */
 export function resetMetapopulation() {

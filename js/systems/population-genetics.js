@@ -25,6 +25,18 @@ const populationHistory = new Map();  // species_marker -> size history array
 const HISTORY_LENGTH = 100;
 
 /**
+ * Reset population genetics module state for deterministic resets
+ */
+export function resetPopulationGenetics() {
+    speciesGenetics.clear();
+    populationHistory.clear();
+    beneficialMutations.clear();
+    lineageAsexualGenerations.clear();
+    lineageParents.clear();
+    lineageBirthTicks.clear();
+}
+
+/**
  * Initialize or get population genetics for a species
  */
 function getSpeciesGenetics(speciesMarker) {

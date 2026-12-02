@@ -13,6 +13,8 @@ import { state, logEvent } from '../state.js';
 import { isSameSpecies } from '../core/genome.js';
 import { killAgent, rememberDanger, recordExperience } from '../core/agent.js';
 import { createCorpse } from './corpse.js';
+import { applyImpulseToAgent } from './physics.js';
+import { onPredationEvent } from './coevolution.js';
 import { distance, normalize, scale, subtract } from '../utils/math.js';
 import { random } from '../utils/rng.js';
 
@@ -202,8 +204,8 @@ function consumePrey(predator, prey) {
     prey.energy = -1000;  // Mark as fully consumed
     killAgent(prey);
 
-    // Remove prey from agents list immediately
-    // Note: This will be cleaned up in the next tick's agent filter
+    // Notify Red Queen coevolution tracker
+    onPredationEvent(predator.genome.species_marker, prey.genome.species_marker, true);
 }
 
 /**
@@ -214,10 +216,9 @@ function triggerFleeResponse(prey, predator) {
     const delta = subtract(prey.position, predator.position);
     const dist = Math.sqrt(delta.x * delta.x + delta.y * delta.y) || 1;
 
-    // Apply flee velocity (away from predator)
-    const fleeStrength = CONFIG.FLEE_SPEED * 2;
-    prey.velocity.x += (delta.x / dist) * fleeStrength;
-    prey.velocity.y += (delta.y / dist) * fleeStrength;
+    // Apply flee impulse across soft-body nodes (away from predator)
+    const fleeStrength = CONFIG.FLEE_SPEED * 2.5;
+    applyImpulseToAgent(prey, (delta.x / dist) * fleeStrength, (delta.y / dist) * fleeStrength);
 
     // Set flee cooldown to prevent immediate re-engagement
     prey.fleeingUntil = state.tick + 30;

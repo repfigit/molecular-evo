@@ -93,7 +93,7 @@ export const CONFIG = {
     // === PHYSICS ===
     BASE_DRAG: 0.1,
     SURFACE_FRICTION: 0.3,
-    PHYSICS_MAX_SPEED: 10,
+    PHYSICS_MAX_SPEED: 60,
     COLLISION_RESPONSE: 0.5,
     COLLISION_RADIUS: 5,                // Base collision radius per node
 
@@ -137,20 +137,20 @@ export const CONFIG = {
     REPRODUCTION_ENERGY_THRESHOLD: 80,
     REPRODUCTION_ENERGY_COST: 30,
 
-    // Mutation rates (reduced for mutation-selection balance)
-    BASE_MUTATION_RATE: 0.05,           // Overall mutation rate multiplier (was 0.1)
-    POINT_MUTATION_RATE: 0.03,          // Per-trait mutation rate (was 0.1)
-    POINT_MUTATION_STRENGTH: 0.1,       // Max change per mutation
-    ADD_NODE_RATE: 0.002,               // Structural mutations are rare (10x less than point mutations)
-    REMOVE_NODE_RATE: 0.002,
-    ADD_LINK_RATE: 0.005,               // Link changes slightly more common than node changes
-    REMOVE_LINK_RATE: 0.005,
-    ADD_MOTOR_RATE: 0.02,
-    REMOVE_MOTOR_RATE: 0.02,
-    ADD_SENSOR_RATE: 0.02,
-    REMOVE_SENSOR_RATE: 0.02,
-    DUPLICATION_RATE: 0.01,
-    SOCIAL_MUTATION_RATE: 0.01,
+    // Mutation rates (balanced for emergent complexity from primordial proto-cells)
+    BASE_MUTATION_RATE: 0.08,
+    POINT_MUTATION_RATE: 0.05,
+    POINT_MUTATION_STRENGTH: 0.12,
+    ADD_NODE_RATE: 0.015,
+    REMOVE_NODE_RATE: 0.008,
+    ADD_LINK_RATE: 0.02,
+    REMOVE_LINK_RATE: 0.01,
+    ADD_MOTOR_RATE: 0.04,
+    REMOVE_MOTOR_RATE: 0.015,
+    ADD_SENSOR_RATE: 0.055,
+    REMOVE_SENSOR_RATE: 0.01,
+    DUPLICATION_RATE: 0.015,
+    SOCIAL_MUTATION_RATE: 0.02,
 
     // Fitness weights
     FITNESS_WEIGHTS: {
@@ -195,28 +195,28 @@ export const CONFIG = {
     MAX_STEAL_AMOUNT: 10,
 
     // === SYMBIOSIS ===
-    SYMBIOSIS_RANGE: 20,
-    SYMBIOSIS_MAINTENANCE_COST: 0.5,
+    SYMBIOSIS_RANGE: 30,
+    SYMBIOSIS_MAINTENANCE_COST: 0.35,
 
     // === HORIZONTAL GENE TRANSFER ===
-    CONJUGATION_RANGE: 15,
-    MIN_ENERGY_FOR_TRANSFER: 30,
-    TRANSFORMATION_RATE: 0.05,
-    TRANSFORMATION_RANGE: 20,
+    CONJUGATION_RANGE: 26,
+    MIN_ENERGY_FOR_TRANSFER: 25,
+    TRANSFORMATION_RATE: 0.08,
+    TRANSFORMATION_RANGE: 30,
     DNA_DECAY_RATE: 0.01,
     FRAGMENT_COUNT: 5,
-    PLASMID_LOSS_RATE: 0.05,
+    PLASMID_LOSS_RATE: 0.02,
     MAX_PLASMIDS: 5,
-    HGT_ENERGY_COST: 5,
+    HGT_ENERGY_COST: 4,
 
     // === VIRAL ===
-    INITIAL_VIRUS_COUNT: 10,
-    VIRUS_SPAWN_RATE: 0.005,
-    VIRUS_MAX_LIFESPAN: 150,              // Reduced from 500 - viruses decay faster outside hosts
-    VIRUS_DIFFUSION_RATE: 2,
-    VIRUS_HOST_ATTRACTION: 0.5,
-    VIRUS_INFECTION_RANGE: 30,
-    VIRUS_ATTACHMENT_RANGE: 5,
+    INITIAL_VIRUS_COUNT: 15,
+    VIRUS_SPAWN_RATE: 0.008,
+    VIRUS_MAX_LIFESPAN: 180,
+    VIRUS_DIFFUSION_RATE: 2.5,
+    VIRUS_HOST_ATTRACTION: 0.7,
+    VIRUS_INFECTION_RANGE: 38,
+    VIRUS_ATTACHMENT_RANGE: 10,
     VIRUS_MUTATION_RATE: 0.1,
     VIRUS_RENDER_SIZE: 4,
     LYTIC_ENERGY_DRAIN: 2,
