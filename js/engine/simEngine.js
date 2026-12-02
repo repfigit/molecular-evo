@@ -25,6 +25,8 @@ import { calculateDisplayCost, calculateGRNExpression, applyGRNModulation } from
 import { updatePlasticity, resetBonuses, updateLearning } from '../core/agent.js';
 import { initializePopulation } from '../core/population.js';
 import { updateSpeciesTracking } from '../core/species.js';
+import { resetPhylogeny, samplePhylogeny, getPhylogenyData } from '../core/phylogeny.js';
+import { applyScenarioConfig } from '../scenarios/presets.js';
 import { resetPhysics, updatePhysics, updateSensors } from '../systems/physics.js';
 import { initEnvironment, updateEnvironment, processFeeding } from '../systems/environment.js';
 import { processEvolution, calculateFitness, getDensityEffects } from '../systems/evolution.js';
@@ -56,6 +58,7 @@ export class SimulationEngine {
     constructor(options = {}) {
         this.spatialHash = new SpatialHash(CONFIG.SPATIAL_CELL_SIZE);
         this.seed = options.seed ?? CONFIG.DEFAULT_SEED;
+        this.scenarioId = options.scenario || 'primordial-soup';
         this.onHistoryTick = options.onHistoryTick || null;
         this.onTickComplete = options.onTickComplete || null;
         this.emergenceHistory = [];
@@ -65,11 +68,22 @@ export class SimulationEngine {
      * Initialize or re-initialize a fresh deterministic simulation world.
      */
     init(options = {}) {
-        const seed = options.seed ?? this.seed ?? CONFIG.DEFAULT_SEED;
-        const agentCount = options.agentCount ?? CONFIG.INITIAL_AGENT_COUNT;
-        const virusCount = options.virusCount ?? CONFIG.INITIAL_VIRUS_COUNT;
-        const foodCount = options.foodCount ?? Math.floor(CONFIG.FOOD_MAX_COUNT / 2);
-        const primordial = options.primordial !== false;
+        let scenarioInit = {};
+        if (options.scenario) {
+            const preset = applyScenarioConfig(options.scenario);
+            this.scenarioId = preset.id;
+            scenarioInit = preset.initOptions || {};
+        } else if (!options.preserveConfig) {
+            // Keep current scenario ID unless explicitly reset
+            this.scenarioId = this.scenarioId || 'primordial-soup';
+        }
+
+        const merged = { ...scenarioInit, ...options };
+        const seed = merged.seed ?? this.seed ?? CONFIG.DEFAULT_SEED;
+        const agentCount = merged.agentCount ?? CONFIG.INITIAL_AGENT_COUNT;
+        const virusCount = merged.virusCount ?? CONFIG.INITIAL_VIRUS_COUNT;
+        const foodCount = merged.foodCount ?? Math.floor(CONFIG.FOOD_MAX_COUNT / 2);
+        const primordial = merged.primordial !== false;
 
         this.seed = setSeed(seed);
         this.emergenceHistory = [];
@@ -85,20 +99,22 @@ export class SimulationEngine {
         resetCoevolution();
         resetMetapopulation();
         resetPopulationGenetics();
+        resetPhylogeny();
         resetState();
 
         state.seed = this.seed;
+        state.scenarioId = this.scenarioId;
 
         // Initialize environment, metapopulation patches, and food
         initEnvironment();
-        initializeHabitatPatches({ patchCount: options.patchCount || 4 });
+        initializeHabitatPatches({ patchCount: merged.patchCount || 4 });
         initFood(foodCount);
 
         // Initialize population (primordial lower-order proto-cells by default)
         const initialAgents = initializePopulation(agentCount, {
             primordial,
-            plasmidSeedRate: options.plasmidSeedRate ?? 0.18,
-            founderClades: options.founderClades
+            plasmidSeedRate: merged.plasmidSeedRate ?? 0.18,
+            founderClades: merged.founderClades
         });
         state.agents = [];
         entityIndex.agents.clear();
@@ -108,8 +124,9 @@ export class SimulationEngine {
             this.spatialHash.insert(agent);
         }
 
-        // Species tracking & viruses
+        // Species tracking, phylogeny baseline & viruses
         updateSpeciesTracking(state.agents);
+        samplePhylogeny(state.agents, 0);
         initViruses(virusCount);
 
         // Prime cache, stats, and baseline tick-0 emergence metrics
@@ -264,10 +281,11 @@ export class SimulationEngine {
         // Age visual events
         ageVisualEvents();
 
-        // Periodic stats, history & emergence order metrics
+        // Periodic stats, history, phylogeny & emergence order metrics
         if (state.tick % 100 === 0) {
             updateStats();
             recordHistory();
+            samplePhylogeny(aliveAgents, state.tick);
             this.emergenceHistory.push(this.computeOrderMetrics());
             if (this.emergenceHistory.length > 1000) {
                 this.emergenceHistory.shift();
@@ -468,9 +486,11 @@ export class SimulationEngine {
         const metapop = getMetapopulationStats(alive);
         const coevo = getCoevolutionStats();
         const popGen = getPopulationGeneticsStats();
+        const phylo = getPhylogenyData();
 
         return {
             seed: getSeed(),
+            scenario: this.scenarioId,
             tick: state.tick,
             generation: state.generation,
             aliveCount: alive.length,
@@ -495,6 +515,11 @@ export class SimulationEngine {
             metapopulationPatches: metapop?.totalPatches || 0,
             coevolutionIntensity: coevo?.armsRaceIntensity || 0,
             popGenTrackedSpecies: popGen?.speciesCount || 0,
+            popGenEffectiveSize: Math.round(popGen?.totalEffectiveSize || 0),
+            popGenDiversity: popGen?.avgGeneticDiversity || 0,
+            totalClades: phylo.totalClades,
+            activeClades: phylo.activeClades,
+            speciationCount: phylo.speciationCount,
             season: state.currentSeason,
             weather: state.currentWeather,
             nanAgents

@@ -253,6 +253,12 @@ molecular-evolution/
   - Wired previously orphaned `metapopulation.js`, `coevolution.js` (Red Queen sex bonus), `epistasis.js`, `population-genetics.js`, `immunityRenderer.js`, and `plasmidRenderer.js`; pruned dead legacy UI stubs (`controls.js`, `panels.js`).
 - **Verification:** Added `tests/physics-motility.test.js` and `tests/emergence-ecology.test.js` (12/12 passing + headless Chrome smoke test passing).
 
+### Sprint 3 — Interactive Scientific Lab UI: Phylogeny, Experiment Presets & Genome Lab ✅
+- **Phylogeny & Muller Plot (`js/core/phylogeny.js`, `js/ui/phylogenyView.js`):** Real-time clade ancestry tracking, speciation event logging, lossless save/load persistence, stacked Muller clade-wave visualization, and live **Emergent Order Trajectory** chart (Order Index, Swim Speed, Sensorimotor Coupling).
+- **Curated Scientific Scenarios (`js/scenarios/presets.js`):** Added 5 isolated experiment presets (*Primordial Soup*, *Red Queen Viral Arms Race*, *Archipelago Allopatric Speciation*, *Trophic Cascade & Predation*, *Toxin Crisis & Plasmid Rescue*) with clean baseline config reset and seed input in the Control tab.
+- **Genome Lab & Lab Telemetry (`index.html`, `css/styles.css`, `js/main.js`):** Added live Emergent Order & Population Genetics stats in Status tab, upgraded Selected Agent inspector with live speed/coupling/CRISPR/plasmid telemetry + interactive **Clone**, **Mutate**, and **Follow** camera actions, added View-tab overlay quick-toggles, wired `evolutionStatsPanel.js`, and added one-click **CSV / JSON Telemetry Export**.
+- **Verification:** Added `tests/sprint3-lab.test.js` and expanded `scripts/browser-smoke.js` (14/14 passing + headless Chrome Lab UI smoke green).
+
 ---
 
 ## Keyboard Shortcuts

@@ -15,6 +15,7 @@ import {
 } from '../state.js';
 import { createAgent } from '../core/agent.js';
 import { updateSpeciesTracking } from '../core/species.js';
+import { serializePhylogeny, restorePhylogeny } from '../core/phylogeny.js';
 import { getSeed, getRNGState, setSeed, setRNGState } from './rng.js';
 import { RingBuffer } from './ringbuffer.js';
 import { setEnvironmentalZones, setGeographicBarriers } from '../systems/environment.js';
@@ -180,6 +181,7 @@ export function serializeState() {
         config: { ...CONFIG },
         state: {
             seed: state.seed ?? getSeed(),
+            scenarioId: state.scenarioId || 'primordial-soup',
             tick: state.tick,
             generation: state.generation,
             speed: state.speed,
@@ -220,6 +222,7 @@ export function serializeState() {
             activeEvents: deepClone(state.activeEvents || []),
             eventQueue: deepClone(state.eventQueue || []),
             history: deepClone(state.history),
+            phylogeny: serializePhylogeny(),
             stats: { ...state.stats }
         }
     };
@@ -377,6 +380,7 @@ export function deserializeState(data, spatialHash) {
     }
 
     // Restore basic counters & climate
+    state.scenarioId = s.scenarioId || 'primordial-soup';
     state.tick = s.tick || 0;
     state.generation = s.generation || 0;
     state.speed = s.speed || 1;
@@ -488,6 +492,7 @@ export function deserializeState(data, spatialHash) {
     } else {
         initializeHabitatPatches();
     }
+    restorePhylogeny(s.phylogeny);
     updateSpeciesTracking(state.agents);
     updateFrameCache(true);
     updateStats();

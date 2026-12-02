@@ -8,8 +8,10 @@ import { state, updateStats, addAgent } from './state.js';
 import { SimulationEngine } from './engine/simEngine.js';
 
 // Core modules
-import { generateRandomGenome } from './core/genome.js';
+import { generateRandomGenome, cloneGenome, mutateGenome } from './core/genome.js';
 import { createAgent } from './core/agent.js';
+import { getPhylogenyData } from './core/phylogeny.js';
+import { getScenario } from './scenarios/presets.js';
 
 // Systems (manual event injection only; tick loop is owned by SimulationEngine)
 import { triggerEvent, EVENT_TYPES, triggerCatastrophe } from './systems/events.js';
@@ -21,6 +23,13 @@ import * as EvolutionaryViz from './rendering/evolutionaryVisualizationManager.j
 
 // UI
 import { initGraphs, updateGraphs } from './ui/graphs.js';
+import {
+    renderEmergentOrderChart,
+    renderMullerPlot,
+    exportTelemetryCSV,
+    buildTelemetryJSON
+} from './ui/phylogenyView.js';
+import { calculateEvolutionaryStats } from './ui/evolutionStatsPanel.js';
 
 // Performance
 import { AdaptiveQuality } from './utils/performance.js';
@@ -51,6 +60,7 @@ class Simulation {
         this.historyManager = new HistoryManager();
         this.autoSaveManager = new AutoSaveManager(5); // Auto-save every 5 minutes
         this.turboMode = false;
+        this.followSelected = false;
         this.framesSinceRender = 0;
         this.updateCount = 0;
 
@@ -107,8 +117,9 @@ class Simulation {
 
         console.log(`Simulation initialized (seed=${this.engine.seed}, agents=${state.agents.length})`);
 
-        // Update UI
+        // Update UI & initial charts
         this.updateUI();
+        this.updateLabCharts();
 
         // Start the loop
         this.startLoop();
@@ -228,6 +239,14 @@ class Simulation {
      * Render the simulation
      */
     render() {
+        // Smooth camera tracking when Follow Selected is active
+        if (this.followSelected && state.selectedEntity && state.selectedEntity.alive) {
+            state.camera.x += (state.selectedEntity.position.x - state.camera.x) * 0.15;
+            state.camera.y += (state.selectedEntity.position.y - state.camera.y) * 0.15;
+        } else if (this.followSelected && (!state.selectedEntity || !state.selectedEntity.alive)) {
+            this.followSelected = false;
+        }
+
         // Use the renderer module
         this.renderer.render();
 
@@ -248,12 +267,27 @@ class Simulation {
             this.updateSelectedPanel();
         }
 
-        // Update graphs periodically (less often in turbo mode)
+        // Update graphs & Emergence/Phylogeny charts periodically
         this.graphUpdateCounter++;
         const graphInterval = this.turboMode ? CONFIG.TURBO_GRAPH_INTERVAL : 60;
         if (this.graphUpdateCounter >= graphInterval) {
             this.graphUpdateCounter = 0;
             updateGraphs(this.graphRenderers);
+            this.updateLabCharts();
+        }
+    }
+
+    /**
+     * Update Emergent Order Trajectory & Phylogenetic Muller Plot canvases
+     */
+    updateLabCharts() {
+        const orderCanvas = document.getElementById('graph-emergent-order');
+        if (orderCanvas && this.engine) {
+            renderEmergentOrderChart(orderCanvas, this.engine.emergenceHistory);
+        }
+        const mullerCanvas = document.getElementById('graph-muller-plot');
+        if (mullerCanvas) {
+            renderMullerPlot(mullerCanvas, getPhylogenyData());
         }
     }
 
@@ -386,6 +420,157 @@ class Simulation {
 
         // Season/weather controls
         this.setupSeasonWeatherControls();
+
+        // Sprint 3 Scientific Lab controls (Scenarios, Seed, Overlays, Telemetry Export)
+        this.setupLabControls();
+    }
+
+    /**
+     * Wire Scientific Lab UI: Experiment Presets, Overlay Quick-Toggles, and Telemetry Export
+     */
+    setupLabControls() {
+        const scenarioSelect = document.getElementById('scenario-select');
+        const seedInput = document.getElementById('seed-input');
+        const descEl = document.getElementById('scenario-description');
+        const launchBtn = document.getElementById('btn-launch-scenario');
+
+        scenarioSelect?.addEventListener('change', (e) => {
+            const preset = getScenario(e.target.value);
+            if (descEl) descEl.textContent = preset.description;
+            if (seedInput) seedInput.value = preset.defaultSeed;
+        });
+
+        launchBtn?.addEventListener('click', () => {
+            const scenarioId = scenarioSelect?.value || 'primordial-soup';
+            const seed = parseInt(seedInput?.value, 10) || getScenario(scenarioId).defaultSeed;
+            this.launchScenario(scenarioId, seed);
+        });
+
+        // Overlay quick-toggle buttons in View tab
+        const overlayBindings = [
+            { id: 'btn-viz-metapop', mode: EvolutionaryViz.VISUALIZATION_MODES.METAPOPULATION },
+            { id: 'btn-viz-displace', mode: EvolutionaryViz.VISUALIZATION_MODES.CHARACTER_DISPLACEMENT },
+            { id: 'btn-viz-niche', mode: EvolutionaryViz.VISUALIZATION_MODES.NICHE_CONSTRUCTION }
+        ];
+        for (const item of overlayBindings) {
+            const btn = document.getElementById(item.id);
+            btn?.addEventListener('click', () => {
+                const res = EvolutionaryViz.toggleVisualization(item.mode);
+                btn.classList.toggle('active', res.active);
+            });
+        }
+        const hudBtn = document.getElementById('btn-viz-hud');
+        hudBtn?.addEventListener('click', () => {
+            const res = EvolutionaryViz.toggleStatistics();
+            hudBtn.classList.toggle('active', res.statisticsVisible);
+        });
+
+        // Telemetry CSV & JSON export buttons
+        document.getElementById('btn-export-csv')?.addEventListener('click', () => {
+            this.exportTelemetry('csv');
+        });
+        document.getElementById('btn-export-json')?.addEventListener('click', () => {
+            this.exportTelemetry('json');
+        });
+    }
+
+    /**
+     * Launch a curated scientific experiment preset with deterministic seed
+     */
+    launchScenario(scenarioId, seed) {
+        const preset = getScenario(scenarioId);
+        this.reset({ scenario: preset.id, seed });
+        this.syncSlidersFromConfig();
+        state.paused = false;
+        this.updatePlayPauseButton();
+        this.showToast(`Launched: ${preset.name} (seed ${this.engine.seed})`);
+    }
+
+    /**
+     * Keep UI parameter sliders & feature toggles synchronized with CONFIG
+     */
+    syncSlidersFromConfig() {
+        const pairs = [
+            ['param-mutation-rate', 'value-mutation-rate', CONFIG.BASE_MUTATION_RATE],
+            ['param-reproduction', 'value-reproduction', CONFIG.REPRODUCTION_ENERGY_THRESHOLD],
+            ['param-catastrophe', 'value-catastrophe', CONFIG.CATASTROPHE_CHANCE],
+            ['param-season-length', 'value-season-length', CONFIG.SEASON_LENGTH]
+        ];
+        for (const [sliderId, valId, val] of pairs) {
+            const slider = document.getElementById(sliderId);
+            const label = document.getElementById(valId);
+            if (slider) slider.value = val;
+            if (label) label.textContent = val;
+        }
+        const toggleMap = [
+            ['toggle-viruses', CONFIG.ENABLE_VIRUSES],
+            ['toggle-hgt', CONFIG.ENABLE_HGT],
+            ['toggle-cooperation', CONFIG.ENABLE_COOPERATION],
+            ['toggle-competition', CONFIG.ENABLE_COMPETITION],
+            ['toggle-symbiosis', CONFIG.ENABLE_SYMBIOSIS],
+            ['toggle-immunity', CONFIG.ENABLE_IMMUNITY],
+            ['toggle-catastrophes', CONFIG.ENABLE_CATASTROPHES],
+            ['toggle-mutations', CONFIG.ENABLE_MUTATIONS],
+            ['toggle-predation', CONFIG.ENABLE_PREDATION],
+            ['toggle-seasons', CONFIG.ENABLE_SEASONS],
+            ['toggle-weather', CONFIG.ENABLE_WEATHER]
+        ];
+        for (const [id, checked] of toggleMap) {
+            const el = document.getElementById(id);
+            if (el) el.checked = !!checked;
+        }
+    }
+
+    /**
+     * Download CSV or JSON scientific telemetry report
+     */
+    exportTelemetry(format = 'csv') {
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+        const scenario = this.engine?.scenarioId || 'sim';
+        let content, mime, ext;
+        if (format === 'json') {
+            const payload = buildTelemetryJSON(this.engine);
+            payload.evolutionaryStats = calculateEvolutionaryStats(state.agents, state.environment);
+            content = JSON.stringify(payload, null, 2);
+            mime = 'application/json';
+            ext = 'json';
+        } else {
+            content = exportTelemetryCSV(this.engine?.emergenceHistory || []);
+            mime = 'text/csv';
+            ext = 'csv';
+        }
+        const blob = new Blob([content], { type: mime });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `molevo-${scenario}-seed${this.engine?.seed || 0}-${stamp}.${ext}`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        this.showToast(`Exported ${ext.toUpperCase()} telemetry!`);
+    }
+
+    /**
+     * Clone or mutate-spawn the currently selected organism in Genome Lab
+     */
+    spawnFromSelected(mutate = false) {
+        const src = state.selectedEntity;
+        if (!src || !src.genome) return null;
+        const genome = cloneGenome(src.genome);
+        if (mutate) {
+            mutateGenome(genome);
+        }
+        const angle = random() * Math.PI * 2;
+        const x = Math.max(12, Math.min(CONFIG.WORLD_WIDTH - 12, src.position.x + Math.cos(angle) * 26));
+        const y = Math.max(12, Math.min(CONFIG.WORLD_HEIGHT - 12, src.position.y + Math.sin(angle) * 26));
+        const spawned = createAgent(genome, { position: { x, y } });
+        spawned.energy = Math.max(60, src.energy * 0.8);
+        addAgent(spawned);
+        this.spatialHash.insert(spawned);
+        this.updateUI();
+        this.showToast(mutate ? 'Mutated offspring spawned!' : 'Organism cloned!');
+        return spawned;
     }
 
     /**
@@ -849,6 +1034,27 @@ class Simulation {
 
         // Generation
         document.getElementById('generation-count').textContent = state.generation;
+
+        // Emergent Order & Population Genetics live telemetry
+        if (this.engine) {
+            const summary = this.engine.getSummary();
+            const orderEl = document.getElementById('value-order-index');
+            if (orderEl) orderEl.textContent = summary.orderIndex.toFixed(2);
+            const triadEl = document.getElementById('value-complexity-triad');
+            if (triadEl) {
+                triadEl.textContent = `${summary.avgNodes.toFixed(1)} / ${summary.avgMotors.toFixed(2)} / ${summary.avgSensors.toFixed(2)}`;
+            }
+            const coupEl = document.getElementById('value-sensor-coupling');
+            if (coupEl) coupEl.textContent = `${(summary.sensorimotorCoupling * 100).toFixed(1)}%`;
+            const spdEl = document.getElementById('value-avg-speed');
+            if (spdEl) spdEl.textContent = `${summary.avgSpeed.toFixed(1)} px/s`;
+            const crisprEl = document.getElementById('value-crispr-spacers');
+            if (crisprEl) crisprEl.textContent = summary.crisprMemories;
+            const cladeEl = document.getElementById('value-clades-count');
+            if (cladeEl) cladeEl.textContent = `${summary.activeClades} / ${summary.totalClades}`;
+            const popGenEl = document.getElementById('value-popgen-summary');
+            if (popGenEl) popGenEl.textContent = `${summary.popGenEffectiveSize} / ${summary.popGenDiversity.toFixed(2)}`;
+        }
     }
 
     /**
@@ -1027,39 +1233,52 @@ class Simulation {
         }
 
         const agent = state.selectedEntity;
+        const speed = Math.hypot(agent.velocity?.x || 0, agent.velocity?.y || 0);
+        const coupledMotors = agent.genome.motors.filter(
+            m => m.sensor_modulation >= 0 && m.sensor_modulation < agent.genome.sensors.length
+        ).length;
+        const crisprCount = agent.genome.crispr?.memory?.length || 0;
+        const avgFinAsym = agent.genome.links.length > 0
+            ? agent.genome.links.reduce((s, l) => s + Math.abs(l.drag_asymmetry || 0), 0) / agent.genome.links.length
+            : 0;
+
         content.innerHTML = `
             <div class="selected-header">
                 <div class="selected-icon" style="background: ${getAgentColor(agent)}"></div>
                 <div>
-                    <div class="selected-title">Species ${agent.genome.species_marker}</div>
-                    <div class="selected-subtitle">Gen ${agent.genome.generation}</div>
+                    <div class="selected-title">Clade #${agent.genome.species_marker}</div>
+                    <div class="selected-subtitle">Gen ${agent.genome.generation} • ${agent.genome.metabolism.primary_food}</div>
                 </div>
             </div>
             <div class="stat-row">
                 <span class="stat-label">Energy</span>
                 <div class="gauge-container">
-                    <div class="gauge-fill energy" style="width: ${(agent.energy / agent.genome.metabolism.storage_capacity * 100)}%"></div>
+                    <div class="gauge-fill energy" style="width: ${Math.max(0, Math.min(100, agent.energy / agent.genome.metabolism.storage_capacity * 100))}%"></div>
                 </div>
                 <span class="stat-value">${agent.energy.toFixed(0)}</span>
             </div>
             <div class="stat-row">
-                <span class="stat-label">Age</span>
-                <span class="stat-value">${agent.age}</span>
-            </div>
-            <div class="subheader">Genome</div>
-            <div class="stat-row">
-                <span class="stat-label">Nodes</span>
-                <span class="stat-value">${agent.genome.nodes.length}</span>
+                <span class="stat-label">Speed / Age</span>
+                <span class="stat-value">${speed.toFixed(1)} px/s • ${agent.age}</span>
             </div>
             <div class="stat-row">
-                <span class="stat-label">Motors</span>
-                <span class="stat-value">${agent.genome.motors.length}</span>
+                <span class="stat-label">Efficiency / Fit</span>
+                <span class="stat-value">${(agent.genome.metabolism.efficiency * 100).toFixed(0)}% • ${(agent.fitness || 0).toFixed(0)}</span>
+            </div>
+            <div class="subheader">Body &amp; Sensorimotor</div>
+            <div class="stat-row">
+                <span class="stat-label">Nodes / Links</span>
+                <span class="stat-value">${agent.genome.nodes.length} / ${agent.genome.links.length}</span>
             </div>
             <div class="stat-row">
-                <span class="stat-label">Sensors</span>
-                <span class="stat-value">${agent.genome.sensors.length}</span>
+                <span class="stat-label">Motors (Coupled)</span>
+                <span class="stat-value">${agent.genome.motors.length} (${coupledMotors})</span>
             </div>
-            <div class="subheader">Status</div>
+            <div class="stat-row">
+                <span class="stat-label">Sensors / Fin Asym</span>
+                <span class="stat-value">${agent.genome.sensors.length} / ${avgFinAsym.toFixed(2)}</span>
+            </div>
+            <div class="subheader">Molecular Status</div>
             <div class="stat-row">
                 <span class="stat-label">Infection</span>
                 <span class="stat-value ${agent.infection ? 'status-danger' : 'status-healthy'}">
@@ -1067,10 +1286,22 @@ class Simulation {
                 </span>
             </div>
             <div class="stat-row">
-                <span class="stat-label">Plasmids</span>
-                <span class="stat-value">${agent.genome.hgt.plasmids.length}</span>
+                <span class="stat-label">CRISPR / Plasmids</span>
+                <span class="stat-value">${crisprCount} / ${agent.genome.hgt.plasmids.length}</span>
+            </div>
+            <div class="genome-lab-actions">
+                <button id="btn-lab-clone" title="Spawn identical clone nearby">Clone</button>
+                <button id="btn-lab-mutate" title="Spawn mutated offspring nearby">Mutate</button>
+                <button id="btn-lab-follow" class="${this.followSelected ? 'active' : ''}" title="Lock camera on organism">${this.followSelected ? 'Following' : 'Follow'}</button>
             </div>
         `;
+
+        document.getElementById('btn-lab-clone')?.addEventListener('click', () => this.spawnFromSelected(false));
+        document.getElementById('btn-lab-mutate')?.addEventListener('click', () => this.spawnFromSelected(true));
+        document.getElementById('btn-lab-follow')?.addEventListener('click', () => {
+            this.followSelected = !this.followSelected;
+            this.updateSelectedPanel();
+        });
     }
 
     /**
@@ -1160,6 +1391,7 @@ class Simulation {
         this.updateUI();
         this.updateSelectedPanel();
         updateGraphs(this.graphRenderers);
+        this.updateLabCharts();
         this.startLoop();
     }
 

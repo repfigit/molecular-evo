@@ -167,21 +167,54 @@ try {
     await new Promise(r => setTimeout(r, 600));
     const afterReplay = await evalJS(`({ tick: window.state.tick, running: window.state.running, ctxDepth: window.__ctxDepth })`);
 
+    // Sprint 3 Lab checks: select agent -> Clone in Genome Lab -> launch Red Queen scenario -> toggle overlays
+    const labChecks = await evalJS(`(() => {
+        const beforeCount = window.state.agents.length;
+        window.state.selectedEntity = window.state.agents[0];
+        window.state.selectedType = 'agent';
+        window.simulation.updateSelectedPanel();
+        document.getElementById('btn-lab-clone')?.click();
+        const afterCloneCount = window.state.agents.length;
+
+        const sel = document.getElementById('scenario-select');
+        sel.value = 'red-queen';
+        sel.dispatchEvent(new Event('change'));
+        document.getElementById('btn-launch-scenario')?.click();
+
+        document.getElementById('btn-viz-metapop')?.click();
+        document.getElementById('btn-viz-hud')?.click();
+        window.simulation.render();
+
+        return {
+            clonedDelta: afterCloneCount - beforeCount,
+            scenarioId: window.simulation.engine.scenarioId,
+            hasOrderCanvas: !!document.getElementById('graph-emergent-order'),
+            hasMullerCanvas: !!document.getElementById('graph-muller-plot'),
+            orderIndexText: document.getElementById('value-order-index')?.textContent,
+            ctxDepth: window.__ctxDepth
+        };
+    })()`);
+
     console.log('Load:', JSON.stringify(phase1));
     console.log('Running 1.5s @ 8x:', JSON.stringify(phase2));
     console.log('After Reset:', JSON.stringify(afterReset));
     console.log('Play After Reset:', JSON.stringify(afterReplay));
+    console.log('Sprint 3 Lab:', JSON.stringify(labChecks));
     console.log(`Console errors: ${consoleErrors.length}, Exceptions: ${exceptions.length}`);
 
     const checks = [
         [phase1.initialized, 'Simulation failed to initialize'],
         [phase1.predationToggle, 'Missing toggle-predation checkbox'],
         [Number(phase1.resourcesText) > 0, 'Resources value not populated'],
-        [phase1.ctxDepth === 0 && phase2.ctxDepth === 0 && afterReplay.ctxDepth === 0, 'Canvas ctx.save()/restore() stack leak detected'],
+        [phase1.ctxDepth === 0 && phase2.ctxDepth === 0 && afterReplay.ctxDepth === 0 && labChecks.ctxDepth === 0, 'Canvas ctx.save()/restore() stack leak detected'],
         [phase2.ctxSaves > 0 && phase2.ctxSaves === phase2.ctxRestores, 'Unbalanced canvas saves/restores'],
         [phase2.tick > 0, 'Simulation did not advance ticks while playing'],
         [afterReset.tick === 0 && afterReset.running === true, 'Reset broke simulation running loop'],
         [afterReplay.tick > 0, 'Play after Reset failed to advance ticks'],
+        [labChecks.clonedDelta === 1, 'Genome Lab clone button did not spawn 1 agent'],
+        [labChecks.scenarioId === 'red-queen', 'Scenario launcher did not switch to red-queen'],
+        [labChecks.hasOrderCanvas && labChecks.hasMullerCanvas, 'Missing Emergent Order or Muller Plot canvas'],
+        [Number(labChecks.orderIndexText) > 0, 'Order Index display not populated'],
         [consoleErrors.length === 0, `Console errors: ${consoleErrors.join('; ')}`],
         [exceptions.length === 0, `Page exceptions: ${exceptions.join('; ')}`]
     ];

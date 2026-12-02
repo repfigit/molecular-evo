@@ -143,6 +143,44 @@
                         </div>
                     </div>
 
+                    <!-- Emergent Order Section -->
+                    <div class="panel collapsible">
+                        <h3 class="panel-header" data-collapse="emergence">
+                            <span>Emergent Order</span>
+                            <span class="collapse-icon">-</span>
+                        </h3>
+                        <div class="panel-content" id="section-emergence">
+                            <div class="stat-row">
+                                <span class="stat-label">Order Index</span>
+                                <span class="stat-value" id="value-order-index">0.00</span>
+                            </div>
+                            <div class="stat-row">
+                                <span class="stat-label">Nodes / Mot / Sen</span>
+                                <span class="stat-value" id="value-complexity-triad">3.0 / 0.3 / 0.0</span>
+                            </div>
+                            <div class="stat-row">
+                                <span class="stat-label">Sensor Coupling</span>
+                                <span class="stat-value" id="value-sensor-coupling">0.0%</span>
+                            </div>
+                            <div class="stat-row">
+                                <span class="stat-label">Avg Swim Speed</span>
+                                <span class="stat-value" id="value-avg-speed">0.0 px/s</span>
+                            </div>
+                            <div class="stat-row">
+                                <span class="stat-label">CRISPR Spacers</span>
+                                <span class="stat-value" id="value-crispr-spacers">0</span>
+                            </div>
+                            <div class="stat-row">
+                                <span class="stat-label">Clades (Act/Tot)</span>
+                                <span class="stat-value" id="value-clades-count">0 / 0</span>
+                            </div>
+                            <div class="stat-row">
+                                <span class="stat-label">Pop Ne / Div</span>
+                                <span class="stat-value" id="value-popgen-summary">0 / 0.00</span>
+                            </div>
+                        </div>
+                    </div>
+
                     <!-- Selected Entity Section -->
                     <div class="panel collapsible">
                         <h3 class="panel-header" data-collapse="selected">
@@ -185,6 +223,30 @@
                                     <option value="infection">Infection</option>
                                 </select>
                             </div>
+                            <div class="overlay-btn-grid">
+                                <button class="mini-toggle-btn" id="btn-viz-metapop" title="Toggle Metapopulation Patches (M)">Patches</button>
+                                <button class="mini-toggle-btn" id="btn-viz-displace" title="Toggle Character Displacement (D)">Niches</button>
+                                <button class="mini-toggle-btn" id="btn-viz-niche" title="Toggle Niche Construction (N)">Biofilm</button>
+                                <button class="mini-toggle-btn" id="btn-viz-hud" title="Toggle Evo Stats HUD (I)">Evo HUD</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Emergence & Phylogeny Section -->
+                    <div class="panel collapsible">
+                        <h3 class="panel-header" data-collapse="phylogeny">
+                            <span>Emergence &amp; Phylogeny</span>
+                            <span class="collapse-icon">-</span>
+                        </h3>
+                        <div class="panel-content" id="section-phylogeny">
+                            <div class="graph-panel">
+                                <div class="graph-header">Emergent Order Trajectory</div>
+                                <canvas id="graph-emergent-order" width="320" height="135"></canvas>
+                            </div>
+                            <div class="graph-panel">
+                                <div class="graph-header">Phylogenetic Clades (Muller Plot)</div>
+                                <canvas id="graph-muller-plot" width="320" height="135"></canvas>
+                            </div>
                         </div>
                     </div>
 
@@ -202,6 +264,34 @@
 
                 <!-- CONTROL TAB -->
                 <div class="tab-content" id="tab-control">
+                    <!-- Scientific Experiment Presets -->
+                    <div class="panel collapsible">
+                        <h3 class="panel-header" data-collapse="experiments">
+                            <span>Experiment Presets</span>
+                            <span class="collapse-icon">-</span>
+                        </h3>
+                        <div class="panel-content" id="section-experiments">
+                            <div class="control-row">
+                                <label for="scenario-select">Scenario:</label>
+                                <select id="scenario-select">
+                                    <option value="primordial-soup">Primordial Soup (Emergence)</option>
+                                    <option value="red-queen">Red Queen Viral Arms Race</option>
+                                    <option value="archipelago">Archipelago Speciation</option>
+                                    <option value="predator-prey">Trophic Cascade &amp; Predation</option>
+                                    <option value="toxin-hgt">Toxin Crisis &amp; Plasmid Rescue</option>
+                                </select>
+                            </div>
+                            <div class="control-row">
+                                <label for="seed-input">Seed:</label>
+                                <input type="number" id="seed-input" value="1337" min="1" max="2147483647" class="seed-input">
+                            </div>
+                            <p class="scenario-desc" id="scenario-description">
+                                Minimal 3-node proto-cells with zero sensors and zero CRISPR memory. Watch motility, chemotaxis, immunity, HGT, and social colonies emerge from scratch.
+                            </p>
+                            <button class="action-btn primary" id="btn-launch-scenario">Launch Experiment</button>
+                        </div>
+                    </div>
+
                     <!-- Evolution Parameters Section -->
                     <div class="panel collapsible">
                         <h3 class="panel-header" data-collapse="params">
@@ -374,8 +464,10 @@
                         </h3>
                         <div class="panel-content" id="section-actions">
                             <button class="action-btn" id="btn-reset">Reset Simulation</button>
-                            <button class="action-btn" id="btn-save">Save State</button>
+                            <button class="action-btn" id="btn-save">Save State (JSON)</button>
                             <button class="action-btn" id="btn-load">Load State</button>
+                            <button class="action-btn" id="btn-export-csv">Export Telemetry (CSV)</button>
+                            <button class="action-btn" id="btn-export-json">Export Lab Report (JSON)</button>
                         </div>
                     </div>
 

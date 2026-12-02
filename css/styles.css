@@ -1068,3 +1068,84 @@ kbd {
     opacity: 1;
     visibility: visible;
 }
+
+/* === Sprint 3: Scientific Lab UI (Presets, Genome Lab, Overlays, Phylogeny) === */
+.overlay-btn-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 6px;
+    margin-top: 8px;
+}
+
+.mini-toggle-btn {
+    background: rgba(255, 255, 255, 0.06);
+    color: #d1d5db;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 4px;
+    padding: 5px 8px;
+    font-size: 11px;
+    cursor: pointer;
+    transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.mini-toggle-btn:hover {
+    background: rgba(74, 158, 255, 0.18);
+    border-color: rgba(74, 158, 255, 0.45);
+}
+
+.mini-toggle-btn.active {
+    background: rgba(52, 211, 153, 0.22);
+    border-color: #34d399;
+    color: #ecfdf5;
+}
+
+.seed-input {
+    width: 110px;
+    background: #1a1a2e;
+    color: #ffffff;
+    border: 1px solid #3a3a5c;
+    border-radius: 4px;
+    padding: 4px 6px;
+    font-family: monospace;
+    font-size: 12px;
+}
+
+.scenario-desc {
+    font-size: 11px;
+    line-height: 1.4;
+    color: #a5b4fc;
+    margin: 6px 0 10px 0;
+}
+
+.action-btn.primary {
+    background: linear-gradient(135deg, #2563eb, #059669);
+    border-color: #34d399;
+    font-weight: 600;
+}
+
+.genome-lab-actions {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 5px;
+    margin-top: 10px;
+}
+
+.genome-lab-actions button {
+    background: rgba(74, 158, 255, 0.16);
+    color: #e5e7eb;
+    border: 1px solid rgba(74, 158, 255, 0.4);
+    border-radius: 4px;
+    padding: 5px 4px;
+    font-size: 11px;
+    cursor: pointer;
+}
+
+.genome-lab-actions button:hover {
+    background: rgba(74, 158, 255, 0.32);
+}
+
+.genome-lab-actions button.active {
+    background: rgba(52, 211, 153, 0.28);
+    border-color: #34d399;
+    color: #ffffff;
+}

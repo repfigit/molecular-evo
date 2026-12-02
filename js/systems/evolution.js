@@ -29,6 +29,7 @@ import { inheritImmunity } from './immunity.js';
 import { calculateEpistaticFitness } from './epistasis.js';
 import { getRedQueenSexBonus } from './coevolution.js';
 import { recordReproduction, recordLineage } from './population-genetics.js';
+import { recordSpeciation } from '../core/phylogeny.js';
 import { random } from '../utils/rng.js';
 
 /**
@@ -505,6 +506,7 @@ function asexualReproduction(parent) {
         // Speciation event! Assign new species marker
         const oldMarker = childGenome.species_marker;
         childGenome.species_marker = randomInt(0, 1000000);
+        recordSpeciation(oldMarker, childGenome.species_marker, state.tick, 'asexual_drift');
 
         logEvent('speciation', {
             type: 'asexual_drift',
@@ -595,6 +597,7 @@ function sexualReproduction(parent1, parent2) {
     if (minDistToParent >= CONFIG.SPECIES_DISTANCE_THRESHOLD) {
         // Speciation through divergence
         childGenome.species_marker = randomInt(0, 1000000);
+        recordSpeciation(parent1.genome.species_marker, childGenome.species_marker, state.tick, 'sexual_divergence');
 
         logEvent('speciation', {
             type: 'sexual_divergence',
@@ -608,6 +611,7 @@ function sexualReproduction(parent1, parent2) {
     } else if (parentsAreDifferentSpecies && random() < 0.3) {
         // Hybrid speciation - offspring of different species sometimes forms new species
         childGenome.species_marker = randomInt(0, 1000000);
+        recordSpeciation(parent1.genome.species_marker, childGenome.species_marker, state.tick, 'hybridization');
 
         logEvent('speciation', {
             type: 'hybridization',
