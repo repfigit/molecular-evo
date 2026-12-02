@@ -124,21 +124,31 @@ Over time, you'll see the population diverge into multiple species occupying dif
 
 ## Running the Simulation
 
+### In the Browser (Zero-Build ES6+ Modules)
 1. Serve the files with any static HTTP server:
    ```bash
-   # Python 3
-   python -m http.server 3333
-
-   # Node.js (npx)
    npx serve -p 3333
-
-   # PHP
-   php -S localhost:3333
+   # or
+   python3 -m http.server 3333
    ```
+2. Open `http://localhost:3333` in a modern browser.
+3. Click **Play** (or pick a curated scenario in the **Control** tab and click **Launch Experiment**).
 
-2. Open `http://localhost:3333` in a modern browser
+### Headless CLI Experiment Runner & Automated Tests (Node >= 20)
+```bash
+# List curated scientific scenarios
+npm run sim -- --list
 
-3. Click the **Play** button to start the simulation
+# Run a seeded emergence experiment and export CSV / JSON / browser-loadable snapshot
+npm run sim -- --scenario primordial-soup --seed 1337 --ticks 3000 --csv out.csv --json report.json --snapshot save.json
+
+# Run a multi-seed batch sweep across all 5 scenarios
+npm run sim -- --scenario all --ticks 2000
+
+# Run static lint + full unit/physics/determinism/emergence test suite + headless Chrome smoke test
+npm run check
+npm run smoke
+```
 
 ## Controls
 

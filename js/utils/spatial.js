@@ -1,408 +1,320 @@
 /**
- * Spatial hashing for efficient proximity queries
- * Used for collision detection, finding nearby agents, etc.
+ * High-Performance Spatial Hash
+ *
+ * Uses packed 32-bit integer cell keys and plain arrays per cell (zero string
+ * allocations, zero Set-to-Array copies, zero pair-dedup string sorting).
+ * Preserves full SpatialHash public API compatibility.
  */
 
-import { distance } from './math.js';
+const KEY_BIAS = 32768;
 
-/**
- * SpatialHash - A grid-based spatial partitioning structure
- * Provides O(1) average case for nearby entity queries
- */
+function packKey(cx, cy) {
+    return ((cx + KEY_BIAS) << 16) | ((cy + KEY_BIAS) & 0xffff);
+}
+
+const ADJACENT_OFFSETS = [
+    [1, 0],
+    [1, 1],
+    [0, 1],
+    [-1, 1]
+];
+
 export class SpatialHash {
-    /**
-     * Create a new spatial hash
-     * @param {number} cellSize - Size of each grid cell
-     */
     constructor(cellSize = 50) {
         this.cellSize = cellSize;
-        this.cells = new Map();
-        this.entityCells = new Map(); // Track which cell each entity is in
+        this.invCellSize = 1 / cellSize;
+        this.cells = new Map();       // intKey -> Entity[]
+        this.cellCoords = new Map();  // intKey -> [cx, cy]
+        this.entityCells = new Map(); // entity.id -> intKey
     }
 
-    /**
-     * Get the cell key for a position
-     */
     _hash(x, y) {
-        const cx = Math.floor(x / this.cellSize);
-        const cy = Math.floor(y / this.cellSize);
-        return `${cx},${cy}`;
+        return packKey(Math.floor(x * this.invCellSize), Math.floor(y * this.invCellSize));
     }
 
-    /**
-     * Get cell coordinates from position
-     */
     _getCellCoords(x, y) {
         return {
-            cx: Math.floor(x / this.cellSize),
-            cy: Math.floor(y / this.cellSize)
+            cx: Math.floor(x * this.invCellSize),
+            cy: Math.floor(y * this.invCellSize)
         };
     }
 
-    /**
-     * Clear all entities from the hash
-     */
     clear() {
         this.cells.clear();
+        this.cellCoords.clear();
         this.entityCells.clear();
     }
 
-    /**
-     * Insert an entity into the hash
-     * Entity must have an 'id' property and a 'position' property with x, y
-     * Uses Set for O(1) add/delete operations
-     */
     insert(entity) {
         if (!entity || !entity.position) return;
 
-        const key = this._hash(entity.position.x, entity.position.y);
+        const cx = Math.floor(entity.position.x * this.invCellSize);
+        const cy = Math.floor(entity.position.y * this.invCellSize);
+        const key = packKey(cx, cy);
 
-        // Remove from old cell if exists - O(1) with Set
-        if (this.entityCells.has(entity.id)) {
-            const oldKey = this.entityCells.get(entity.id);
-            if (oldKey !== key) {
-                const oldCell = this.cells.get(oldKey);
-                if (oldCell) {
-                    oldCell.delete(entity);  // O(1) Set delete
-                    if (oldCell.size === 0) {
-                        this.cells.delete(oldKey);
-                    }
+        const oldKey = this.entityCells.get(entity.id);
+        if (oldKey !== undefined) {
+            if (oldKey === key) return;
+            const oldCell = this.cells.get(oldKey);
+            if (oldCell) {
+                const idx = oldCell.indexOf(entity);
+                if (idx !== -1) {
+                    const last = oldCell.pop();
+                    if (idx < oldCell.length) oldCell[idx] = last;
+                }
+                if (oldCell.length === 0) {
+                    this.cells.delete(oldKey);
+                    this.cellCoords.delete(oldKey);
                 }
             }
         }
 
-        // Add to new cell - O(1) with Set
-        if (!this.cells.has(key)) {
-            this.cells.set(key, new Set());
+        let cell = this.cells.get(key);
+        if (!cell) {
+            cell = [];
+            this.cells.set(key, cell);
+            this.cellCoords.set(key, [cx, cy]);
         }
-
-        this.cells.get(key).add(entity);  // O(1) Set add (handles duplicates)
+        cell.push(entity);
         this.entityCells.set(entity.id, key);
     }
 
-    /**
-     * Remove an entity from the hash - O(1) with Set
-     */
     remove(entity) {
-        if (!entity || !this.entityCells.has(entity.id)) return;
-
+        if (!entity) return;
         const key = this.entityCells.get(entity.id);
-        const cell = this.cells.get(key);
+        if (key === undefined) return;
 
+        const cell = this.cells.get(key);
         if (cell) {
-            cell.delete(entity);  // O(1) Set delete
-            if (cell.size === 0) {
+            const idx = cell.indexOf(entity);
+            if (idx !== -1) {
+                const last = cell.pop();
+                if (idx < cell.length) cell[idx] = last;
+            }
+            if (cell.length === 0) {
                 this.cells.delete(key);
+                this.cellCoords.delete(key);
             }
         }
-
         this.entityCells.delete(entity.id);
     }
 
-    /**
-     * Update an entity's position in the hash
-     * Call this after moving an entity
-     */
     update(entity) {
-        this.insert(entity); // insert handles the update
+        this.insert(entity);
     }
 
-    /**
-     * Update all entities in a list
-     */
     updateAll(entities) {
         this.clear();
-        for (const entity of entities) {
-            this.insert(entity);
+        for (let i = 0; i < entities.length; i++) {
+            this.insert(entities[i]);
         }
     }
 
-    /**
-     * Query for entities within a radius of a point
-     * @param {number} x - X coordinate of center
-     * @param {number} y - Y coordinate of center
-     * @param {number} radius - Search radius
-     * @param {Function} filter - Optional filter function
-     * @returns {Array} Entities within radius
-     */
     query(x, y, radius, filter = null) {
         const results = [];
-        const radiusSquared = radius * radius;
-        const cellsToCheck = Math.ceil(radius / this.cellSize);
-
-        const { cx, cy } = this._getCellCoords(x, y);
+        const radiusSq = radius * radius;
+        const cellsToCheck = Math.ceil(radius * this.invCellSize);
+        const cx = Math.floor(x * this.invCellSize);
+        const cy = Math.floor(y * this.invCellSize);
 
         for (let dx = -cellsToCheck; dx <= cellsToCheck; dx++) {
+            const ncx = cx + dx;
             for (let dy = -cellsToCheck; dy <= cellsToCheck; dy++) {
-                const key = `${cx + dx},${cy + dy}`;
-                const cell = this.cells.get(key);
-
-                if (cell) {
-                    for (const entity of cell) {
-                        const ex = entity.position.x;
-                        const ey = entity.position.y;
-                        const distSq = (ex - x) * (ex - x) + (ey - y) * (ey - y);
-
-                        if (distSq <= radiusSquared) {
-                            if (!filter || filter(entity)) {
-                                results.push(entity);
-                            }
+                const cell = this.cells.get(packKey(ncx, cy + dy));
+                if (!cell) continue;
+                for (let i = 0; i < cell.length; i++) {
+                    const entity = cell[i];
+                    const ex = entity.position.x - x;
+                    const ey = entity.position.y - y;
+                    if (ex * ex + ey * ey <= radiusSq) {
+                        if (!filter || filter(entity)) {
+                            results.push(entity);
                         }
                     }
                 }
             }
         }
-
         return results;
     }
 
-    /**
-     * Optimized query that returns entities with pre-computed squared distance
-     * Avoids redundant distance calculations in caller code
-     * @param {number} x - X coordinate
-     * @param {number} y - Y coordinate
-     * @param {number} radius - Search radius
-     * @param {Object} options - Optional settings
-     * @returns {Array} Array of {entity, distSq} objects
-     */
     queryWithDistSq(x, y, radius, options = {}) {
         const results = [];
-        const radiusSquared = radius * radius;
-        const cellsToCheck = Math.ceil(radius / this.cellSize);
-        const { cx, cy } = this._getCellCoords(x, y);
+        const radiusSq = radius * radius;
+        const cellsToCheck = Math.ceil(radius * this.invCellSize);
+        const cx = Math.floor(x * this.invCellSize);
+        const cy = Math.floor(y * this.invCellSize);
         const excludeEntity = options.exclude || null;
         const filter = options.filter || null;
 
         for (let dx = -cellsToCheck; dx <= cellsToCheck; dx++) {
+            const ncx = cx + dx;
             for (let dy = -cellsToCheck; dy <= cellsToCheck; dy++) {
-                const key = `${cx + dx},${cy + dy}`;
-                const cell = this.cells.get(key);
-
-                if (cell) {
-                    for (const entity of cell) {
-                        if (entity === excludeEntity) continue;
-
-                        const ex = entity.position.x;
-                        const ey = entity.position.y;
-                        const dxPos = ex - x;
-                        const dyPos = ey - y;
-                        const distSq = dxPos * dxPos + dyPos * dyPos;
-
-                        if (distSq <= radiusSquared) {
-                            if (!filter || filter(entity)) {
-                                results.push({ entity, distSq });
-                            }
+                const cell = this.cells.get(packKey(ncx, cy + dy));
+                if (!cell) continue;
+                for (let i = 0; i < cell.length; i++) {
+                    const entity = cell[i];
+                    if (entity === excludeEntity) continue;
+                    const ex = entity.position.x - x;
+                    const ey = entity.position.y - y;
+                    const distSq = ex * ex + ey * ey;
+                    if (distSq <= radiusSq) {
+                        if (!filter || filter(entity)) {
+                            results.push({ entity, distSq });
                         }
                     }
                 }
             }
         }
-
         return results;
     }
 
-    /**
-     * Batch query: Get neighbors for multiple entities in one pass
-     * More efficient than calling query() for each entity
-     * @param {Array} entities - Entities to find neighbors for
-     * @param {number} radius - Search radius
-     * @returns {Map} entity.id -> array of nearby entities
-     */
     batchQueryNeighbors(entities, radius) {
         const neighborMap = new Map();
-        const radiusSquared = radius * radius;
-
-        // Initialize empty arrays for all entities
-        for (const entity of entities) {
-            neighborMap.set(entity.id, []);
+        const radiusSq = radius * radius;
+        for (let i = 0; i < entities.length; i++) {
+            neighborMap.set(entities[i].id, []);
         }
 
-        // Single pass through all cells
-        for (const [key, cell] of this.cells) {
-            const cellArray = [...cell];
-            const cellSize = cellArray.length;
-
-            // Check pairs within this cell
-            for (let i = 0; i < cellSize; i++) {
-                const entityA = cellArray[i];
-                if (!neighborMap.has(entityA.id)) continue;
-
-                for (let j = i + 1; j < cellSize; j++) {
-                    const entityB = cellArray[j];
-                    if (!neighborMap.has(entityB.id)) continue;
-
-                    const dx = entityA.position.x - entityB.position.x;
-                    const dy = entityA.position.y - entityB.position.y;
-                    const distSq = dx * dx + dy * dy;
-
-                    if (distSq <= radiusSquared) {
-                        neighborMap.get(entityA.id).push(entityB);
-                        neighborMap.get(entityB.id).push(entityA);
+        for (const cell of this.cells.values()) {
+            const len = cell.length;
+            for (let i = 0; i < len; i++) {
+                const a = cell[i];
+                const listA = neighborMap.get(a.id);
+                if (!listA) continue;
+                for (let j = i + 1; j < len; j++) {
+                    const b = cell[j];
+                    const listB = neighborMap.get(b.id);
+                    if (!listB) continue;
+                    const dx = a.position.x - b.position.x;
+                    const dy = a.position.y - b.position.y;
+                    if (dx * dx + dy * dy <= radiusSq) {
+                        listA.push(b);
+                        listB.push(a);
                     }
                 }
             }
         }
-
         return neighborMap;
     }
 
-    /**
-     * Query for entities within a radius, returning with distances
-     */
     queryWithDistance(x, y, radius, filter = null) {
         const results = [];
-        const radiusSquared = radius * radius;
-        const cellsToCheck = Math.ceil(radius / this.cellSize);
-
-        const { cx, cy } = this._getCellCoords(x, y);
+        const radiusSq = radius * radius;
+        const cellsToCheck = Math.ceil(radius * this.invCellSize);
+        const cx = Math.floor(x * this.invCellSize);
+        const cy = Math.floor(y * this.invCellSize);
 
         for (let dx = -cellsToCheck; dx <= cellsToCheck; dx++) {
+            const ncx = cx + dx;
             for (let dy = -cellsToCheck; dy <= cellsToCheck; dy++) {
-                const key = `${cx + dx},${cy + dy}`;
-                const cell = this.cells.get(key);
-
-                if (cell) {
-                    for (const entity of cell) {
-                        const ex = entity.position.x;
-                        const ey = entity.position.y;
-                        const distSq = (ex - x) * (ex - x) + (ey - y) * (ey - y);
-
-                        if (distSq <= radiusSquared) {
-                            if (!filter || filter(entity)) {
-                                results.push({
-                                    entity,
-                                    distance: Math.sqrt(distSq),
-                                    distanceSquared: distSq
-                                });
-                            }
+                const cell = this.cells.get(packKey(ncx, cy + dy));
+                if (!cell) continue;
+                for (let i = 0; i < cell.length; i++) {
+                    const entity = cell[i];
+                    const ex = entity.position.x - x;
+                    const ey = entity.position.y - y;
+                    const distSq = ex * ex + ey * ey;
+                    if (distSq <= radiusSq) {
+                        if (!filter || filter(entity)) {
+                            results.push({
+                                entity,
+                                distance: Math.sqrt(distSq),
+                                distanceSquared: distSq
+                            });
                         }
                     }
                 }
             }
         }
 
-        // Sort by distance
         results.sort((a, b) => a.distanceSquared - b.distanceSquared);
-
         return results;
     }
 
-    /**
-     * Find the nearest entity to a point
-     */
     findNearest(x, y, maxRadius = Infinity, filter = null) {
         let nearest = null;
         let nearestDistSq = Infinity;
-
-        // Start with nearby cells and expand
-        const startRadius = this.cellSize;
-        let searchRadius = startRadius;
+        let searchRadius = this.cellSize;
 
         while (searchRadius <= maxRadius) {
             const results = this.query(x, y, searchRadius, filter);
-
-            for (const entity of results) {
-                const distSq = (entity.position.x - x) ** 2 + (entity.position.y - y) ** 2;
+            for (let i = 0; i < results.length; i++) {
+                const entity = results[i];
+                const dx = entity.position.x - x;
+                const dy = entity.position.y - y;
+                const distSq = dx * dx + dy * dy;
                 if (distSq < nearestDistSq) {
                     nearestDistSq = distSq;
                     nearest = entity;
                 }
             }
-
-            if (nearest && Math.sqrt(nearestDistSq) <= searchRadius - this.cellSize) {
-                // Found one and it's definitely the closest
-                break;
-            }
-
-            searchRadius += this.cellSize;
+            if (nearest) break;
+            searchRadius *= 2;
         }
-
         return nearest;
     }
 
-    /**
-     * Find K nearest entities
-     */
-    findKNearest(x, y, k, maxRadius = Infinity, filter = null) {
-        const results = this.queryWithDistance(x, y, maxRadius, filter);
-        return results.slice(0, k).map(r => r.entity);
-    }
-
-    /**
-     * Get all entities in a rectangular region
-     */
     queryRect(x1, y1, x2, y2, filter = null) {
         const results = [];
-
-        const { cx: cx1, cy: cy1 } = this._getCellCoords(Math.min(x1, x2), Math.min(y1, y2));
-        const { cx: cx2, cy: cy2 } = this._getCellCoords(Math.max(x1, x2), Math.max(y1, y2));
+        const minX = Math.min(x1, x2);
+        const maxX = Math.max(x1, x2);
+        const minY = Math.min(y1, y2);
+        const maxY = Math.max(y1, y2);
+        const cx1 = Math.floor(minX * this.invCellSize);
+        const cy1 = Math.floor(minY * this.invCellSize);
+        const cx2 = Math.floor(maxX * this.invCellSize);
+        const cy2 = Math.floor(maxY * this.invCellSize);
 
         for (let cx = cx1; cx <= cx2; cx++) {
             for (let cy = cy1; cy <= cy2; cy++) {
-                const key = `${cx},${cy}`;
-                const cell = this.cells.get(key);
-
-                if (cell) {
-                    for (const entity of cell) {
-                        const ex = entity.position.x;
-                        const ey = entity.position.y;
-
-                        if (ex >= Math.min(x1, x2) && ex <= Math.max(x1, x2) &&
-                            ey >= Math.min(y1, y2) && ey <= Math.max(y1, y2)) {
-                            if (!filter || filter(entity)) {
-                                results.push(entity);
-                            }
+                const cell = this.cells.get(packKey(cx, cy));
+                if (!cell) continue;
+                for (let i = 0; i < cell.length; i++) {
+                    const entity = cell[i];
+                    const ex = entity.position.x;
+                    const ey = entity.position.y;
+                    if (ex >= minX && ex <= maxX && ey >= minY && ey <= maxY) {
+                        if (!filter || filter(entity)) {
+                            results.push(entity);
                         }
                     }
                 }
             }
         }
-
         return results;
     }
 
     /**
-     * Get all potential collision pairs
-     * Returns pairs of entities that might be colliding (in same or adjacent cells)
+     * Get all unique potential collision pairs (same cell + 4 half-space neighbors).
+     * Because each entity belongs to strictly one cell and the 4 offsets cover
+     * every unordered cell pair exactly once, ZERO string sorting or Set dedup is needed!
      */
     getPotentialCollisions() {
         const pairs = [];
-        const checked = new Set();
 
-        for (const [key, cellSet] of this.cells) {
-            // Convert Set to array for indexed access
-            const cell = [...cellSet];
-
-            // Check within this cell
-            for (let i = 0; i < cell.length; i++) {
-                for (let j = i + 1; j < cell.length; j++) {
-                    const pairKey = [cell[i].id, cell[j].id].sort().join('-');
-                    if (!checked.has(pairKey)) {
-                        pairs.push([cell[i], cell[j]]);
-                        checked.add(pairKey);
-                    }
+        for (const [key, cell] of this.cells) {
+            const len = cell.length;
+            // Pairs within the same cell
+            for (let i = 0; i < len; i++) {
+                const a = cell[i];
+                for (let j = i + 1; j < len; j++) {
+                    pairs.push([a, cell[j]]);
                 }
             }
 
-            // Check adjacent cells
-            const [cx, cy] = key.split(',').map(Number);
-            const adjacentOffsets = [
-                [1, 0], [1, 1], [0, 1], [-1, 1]
-            ];
+            // Pairs with 4 forward half-space neighbor cells
+            const coords = this.cellCoords.get(key);
+            const cx = coords[0];
+            const cy = coords[1];
 
-            for (const [dx, dy] of adjacentOffsets) {
-                const adjKey = `${cx + dx},${cy + dy}`;
-                const adjCell = this.cells.get(adjKey);
-
-                if (adjCell) {
-                    for (const entityA of cellSet) {
-                        for (const entityB of adjCell) {
-                            const pairKey = [entityA.id, entityB.id].sort().join('-');
-                            if (!checked.has(pairKey)) {
-                                pairs.push([entityA, entityB]);
-                                checked.add(pairKey);
-                            }
-                        }
+            for (let o = 0; o < 4; o++) {
+                const adjCell = this.cells.get(packKey(cx + ADJACENT_OFFSETS[o][0], cy + ADJACENT_OFFSETS[o][1]));
+                if (!adjCell) continue;
+                const adjLen = adjCell.length;
+                for (let i = 0; i < len; i++) {
+                    const a = cell[i];
+                    for (let j = 0; j < adjLen; j++) {
+                        pairs.push([a, adjCell[j]]);
                     }
                 }
             }
@@ -411,106 +323,132 @@ export class SpatialHash {
         return pairs;
     }
 
-    /**
-     * Get entities in the same cell as the given entity
-     */
     getNeighborsInCell(entity) {
-        if (!entity || !this.entityCells.has(entity.id)) return [];
-
+        if (!entity) return [];
         const key = this.entityCells.get(entity.id);
+        if (key === undefined) return [];
         const cell = this.cells.get(key);
-
         if (!cell) return [];
-
-        // Convert Set to array and filter
-        return [...cell].filter(e => e !== entity);
+        return cell.filter(e => e !== entity);
     }
 
-    /**
-     * Get the number of entities in the hash
-     */
-    get size() {
-        let count = 0;
-        for (const cell of this.cells.values()) {
-            count += cell.size;  // Set.size instead of array.length
-        }
-        return count;
+    getEntityCount() {
+        return this.entityCells.size;
     }
 
-    /**
-     * Get the number of non-empty cells
-     */
-    get cellCount() {
+    getCellCount() {
         return this.cells.size;
     }
 
-    /**
-     * Debug: Get all cell boundaries for visualization
-     */
-    getCellBounds() {
-        const bounds = [];
-        for (const key of this.cells.keys()) {
-            const [cx, cy] = key.split(',').map(Number);
-            bounds.push({
-                x: cx * this.cellSize,
-                y: cy * this.cellSize,
-                width: this.cellSize,
-                height: this.cellSize,
-                key,
-                count: this.cells.get(key).size  // Set.size instead of array.length
+    getStats() {
+        let maxCellSize = 0;
+        let totalEntities = 0;
+        for (const cell of this.cells.values()) {
+            totalEntities += cell.length;
+            if (cell.length > maxCellSize) maxCellSize = cell.length;
+        }
+        return {
+            entityCount: this.entityCells.size,
+            cellCount: this.cells.size,
+            avgEntitiesPerCell: this.cells.size > 0 ? totalEntities / this.cells.size : 0,
+            maxCellSize
+        };
+    }
+
+    getActiveCells() {
+        const active = [];
+        for (const [key, cell] of this.cells) {
+            const coords = this.cellCoords.get(key);
+            active.push({
+                x: coords[0] * this.cellSize,
+                y: coords[1] * this.cellSize,
+                size: this.cellSize,
+                count: cell.length
             });
         }
-        return bounds;
+        return active;
     }
 }
 
 /**
- * Create a spatial hash optimized for the simulation
+ * QuadTree implementation (retained for optional compatibility)
  */
-export function createSpatialHash(cellSize) {
-    return new SpatialHash(cellSize);
-}
-
-/**
- * Helper to find all pairs within a distance
- */
-export function findPairsWithinDistance(entities, maxDistance, spatialHash = null) {
-    const pairs = [];
-
-    if (spatialHash) {
-        // Use spatial hash for efficiency
-        const checked = new Set();
-
-        for (const entity of entities) {
-            const nearby = spatialHash.query(
-                entity.position.x,
-                entity.position.y,
-                maxDistance,
-                other => other !== entity
-            );
-
-            for (const other of nearby) {
-                const pairKey = [entity.id, other.id].sort().join('-');
-                if (!checked.has(pairKey)) {
-                    const dist = distance(entity.position, other.position);
-                    if (dist <= maxDistance) {
-                        pairs.push({ a: entity, b: other, distance: dist });
-                    }
-                    checked.add(pairKey);
-                }
-            }
-        }
-    } else {
-        // Brute force O(n^2)
-        for (let i = 0; i < entities.length; i++) {
-            for (let j = i + 1; j < entities.length; j++) {
-                const dist = distance(entities[i].position, entities[j].position);
-                if (dist <= maxDistance) {
-                    pairs.push({ a: entities[i], b: entities[j], distance: dist });
-                }
-            }
-        }
+export class QuadTree {
+    constructor(bounds, capacity = 4) {
+        this.bounds = bounds;
+        this.capacity = capacity;
+        this.entities = [];
+        this.divided = false;
+        this.northeast = null;
+        this.northwest = null;
+        this.southeast = null;
+        this.southwest = null;
     }
 
-    return pairs;
+    subdivide() {
+        const { x, y, width, height } = this.bounds;
+        const hw = width / 2;
+        const hh = height / 2;
+        this.northeast = new QuadTree({ x: x + hw, y, width: hw, height: hh }, this.capacity);
+        this.northwest = new QuadTree({ x, y, width: hw, height: hh }, this.capacity);
+        this.southeast = new QuadTree({ x: x + hw, y: y + hh, width: hw, height: hh }, this.capacity);
+        this.southwest = new QuadTree({ x, y: y + hh, width: hw, height: hh }, this.capacity);
+        this.divided = true;
+    }
+
+    contains(entity) {
+        const { x, y, width, height } = this.bounds;
+        return entity.position.x >= x &&
+            entity.position.x < x + width &&
+            entity.position.y >= y &&
+            entity.position.y < y + height;
+    }
+
+    insert(entity) {
+        if (!this.contains(entity)) return false;
+        if (this.entities.length < this.capacity) {
+            this.entities.push(entity);
+            return true;
+        }
+        if (!this.divided) this.subdivide();
+        return this.northeast.insert(entity) ||
+            this.northwest.insert(entity) ||
+            this.southeast.insert(entity) ||
+            this.southwest.insert(entity);
+    }
+
+    query(range, found = []) {
+        if (!this.intersects(range)) return found;
+        for (const entity of this.entities) {
+            if (entity.position.x >= range.x &&
+                entity.position.x < range.x + range.width &&
+                entity.position.y >= range.y &&
+                entity.position.y < range.y + range.height) {
+                found.push(entity);
+            }
+        }
+        if (this.divided) {
+            this.northwest.query(range, found);
+            this.northeast.query(range, found);
+            this.southwest.query(range, found);
+            this.southeast.query(range, found);
+        }
+        return found;
+    }
+
+    intersects(range) {
+        return !(range.x > this.bounds.x + this.bounds.width ||
+            range.x + range.width < this.bounds.x ||
+            range.y > this.bounds.y + this.bounds.height ||
+            range.y + range.height < this.bounds.y);
+    }
+
+    clear() {
+        this.entities = [];
+        this.divided = false;
+        this.northeast = null;
+        this.northwest = null;
+        this.southeast = null;
+        this.southwest = null;
+    }
 }

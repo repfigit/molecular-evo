@@ -8,6 +8,7 @@
     "lint": "node scripts/check-syntax.js",
     "test": "node --test tests/*.test.js",
     "smoke": "node scripts/browser-smoke.js",
+    "sim": "node cli/run-experiment.js",
     "check": "npm run lint && npm test"
   },
   "engines": {

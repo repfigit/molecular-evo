@@ -13,7 +13,10 @@ import { CONFIG } from '../config.js';
 import { state, logEvent } from '../state.js';
 import { generateUUID, distance } from '../utils/math.js';
 import { rememberFood, recordExperience } from '../core/agent.js';
+import { addOrganicMatter } from './environment.js';
 import { random } from '../utils/rng.js';
+
+const MAX_NUTRIENT_PARTICLES = 180;
 
 // === NUTRIENT POOL ===
 // Tracks nutrient particles in the environment
@@ -48,6 +51,12 @@ function releaseNutrients(corpse, decayAmount) {
     const nutrientAmount = decayAmount * nutrientEfficiency;
 
     if (nutrientAmount < 0.5) return;  // Minimum threshold
+
+    // Bound nutrient particle array for O(1) hot-path performance; recycle overflow into organic grid
+    if (state.nutrients.length >= MAX_NUTRIENT_PARTICLES) {
+        addOrganicMatter(corpse.position.x, corpse.position.y, nutrientAmount * 0.02);
+        return;
+    }
 
     // Create nutrient particle near corpse
     const angle = random() * Math.PI * 2;
@@ -278,30 +287,29 @@ export function removeExpiredCorpses() {
 export function processNutrientAbsorption(agents, dt) {
     if (!state.nutrients || state.nutrients.length === 0) return;
 
-    const consumedNutrients = new Set();
     const NUTRIENT_ABSORPTION_RANGE = 30;
+    const rangeSq = NUTRIENT_ABSORPTION_RANGE * NUTRIENT_ABSORPTION_RANGE;
+    const nutrients = state.nutrients;
 
-    for (const agent of agents) {
+    for (let i = 0; i < agents.length; i++) {
+        const agent = agents[i];
         if (!agent.alive) continue;
 
-        // Calculate nutrient affinity based on trophic level
-        // Herbivores/producers benefit most from nutrients
         const carnivory = agent.genome.metabolism.carnivory || 0;
         const decomposer = agent.genome.metabolism.decomposer || 0;
-
-        // Low carnivory = high nutrient affinity (producers/herbivores)
         const nutrientAffinity = 1 - (carnivory * 0.5) - (decomposer * 0.3);
-        if (nutrientAffinity < 0.2) continue;  // Carnivores don't absorb nutrients well
+        if (nutrientAffinity < 0.2) continue;
 
-        // Find nearby nutrients
-        for (const nutrient of state.nutrients) {
-            if (consumedNutrients.has(nutrient.id)) continue;
-            if (nutrient.amount <= 0) continue;
+        const ax = agent.position.x;
+        const ay = agent.position.y;
 
-            const dist = distance(agent.position, nutrient.position);
+        for (let j = 0; j < nutrients.length; j++) {
+            const nutrient = nutrients[j];
+            if (nutrient.amount <= 0.1) continue;
 
-            if (dist <= NUTRIENT_ABSORPTION_RANGE) {
-                // Absorb nutrient
+            const dx = nutrient.position.x - ax;
+            const dy = nutrient.position.y - ay;
+            if (dx * dx + dy * dy <= rangeSq) {
                 const absorbAmount = Math.min(
                     nutrient.amount * nutrientAffinity * 0.5 * dt,
                     nutrient.amount,
@@ -309,32 +317,17 @@ export function processNutrientAbsorption(agents, dt) {
                 );
 
                 if (absorbAmount > 0.1) {
-                    // Nutrient type affects different traits
-                    switch (nutrient.type) {
-                        case 'nitrogen':
-                            // Nitrogen boosts energy
-                            agent.energy += absorbAmount * agent.genome.metabolism.efficiency;
-                            break;
-                        case 'phosphorus':
-                            // Phosphorus boosts energy storage temporarily
-                            agent.energy += absorbAmount * agent.genome.metabolism.efficiency * 0.8;
-                            break;
-                        case 'carbon':
-                            // Carbon is basic energy
-                            agent.energy += absorbAmount * agent.genome.metabolism.efficiency * 0.6;
-                            break;
+                    const eff = agent.genome.metabolism.efficiency;
+                    if (nutrient.type === 'nitrogen') {
+                        agent.energy += absorbAmount * eff;
+                    } else if (nutrient.type === 'phosphorus') {
+                        agent.energy += absorbAmount * eff * 0.8;
+                    } else {
+                        agent.energy += absorbAmount * eff * 0.6;
                     }
-
                     nutrient.amount -= absorbAmount;
                     agent.total_energy_gathered = (agent.total_energy_gathered || 0) + absorbAmount;
-
-                    // Learning: remember nutrient location
                     rememberFood(agent, nutrient.position.x, nutrient.position.y, absorbAmount / 5, state.tick);
-                }
-
-                // Mark nutrient as consumed if depleted
-                if (nutrient.amount <= 0.1) {
-                    consumedNutrients.add(nutrient.id);
                 }
             }
         }

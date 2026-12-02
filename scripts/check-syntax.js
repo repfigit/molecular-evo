@@ -28,6 +28,7 @@ function walk(dir, out = []) {
 
 const files = [
     ...walk(join(root, 'js')),
+    ...walk(join(root, 'cli')),
     ...walk(join(root, 'scripts')),
     ...walk(join(root, 'tests'))
 ];

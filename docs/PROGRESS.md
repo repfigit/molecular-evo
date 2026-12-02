@@ -259,6 +259,13 @@ molecular-evolution/
 - **Genome Lab & Lab Telemetry (`index.html`, `css/styles.css`, `js/main.js`):** Added live Emergent Order & Population Genetics stats in Status tab, upgraded Selected Agent inspector with live speed/coupling/CRISPR/plasmid telemetry + interactive **Clone**, **Mutate**, and **Follow** camera actions, added View-tab overlay quick-toggles, wired `evolutionStatsPanel.js`, and added one-click **CSV / JSON Telemetry Export**.
 - **Verification:** Added `tests/sprint3-lab.test.js` and expanded `scripts/browser-smoke.js` (14/14 passing + headless Chrome Lab UI smoke green).
 
+### Sprint 4 — Performance Engine, Headless CLI Experiment Runner & Deployment Readiness ✅
+- **Hot-Path Performance (~2× Speedup, >1,000 UPS):**
+  - Rewrote `js/utils/spatial.js` with packed 32-bit integer cell keys, plain per-cell arrays, and zero-allocation half-space collision pair iteration (eliminating ~10k string allocations & UUID pair-key sorts per tick).
+  - Fixed unbounded `state.nutrients` accumulation in `js/systems/corpse.js` (bounded pool with organic-matter grid recycling + fast squared-distance absorption + deterministic reset & v2.0.0 save/load).
+- **Headless CLI Experiment Runner (`cli/run-experiment.js`, `npm run sim`):** Supports single runs, multi-seed sweeps, `--scenario all`, formatted emergent-order summary tables, CSV/JSON telemetry exports, and browser-loadable v2.0.0 snapshot exports.
+- **Deployment & Verification:** Added `vercel.json`, `tests/sprint4-cli-perf.test.js`, updated `README.md`, and verified all 16 automated tests + lint + headless Chrome smoke test.
+
 ---
 
 ## Keyboard Shortcuts

@@ -42,6 +42,7 @@ export const state = {
     dnaFragments: [],
     foodParticles: [],
     corpses: [],                         // Dead agent bodies that can be eaten
+    nutrients: [],                       // Recycled nutrient particles from decay
 
     // === ENVIRONMENT ===
     environment: null,
@@ -148,6 +149,7 @@ export function resetState() {
     state.dnaFragments = [];
     state.foodParticles = [];
     state.corpses = [];
+    state.nutrients = [];
 
     state.environment = null;
 

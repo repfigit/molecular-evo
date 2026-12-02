@@ -196,6 +196,7 @@ export function serializeState() {
             foodParticles: state.foodParticles.map(f => ({ ...f, position: { ...f.position } })),
             foodHotspots: getHotspots(),
             corpses: state.corpses.map(c => deepClone(c)),
+            nutrients: (state.nutrients || []).map(n => ({ ...n, position: { ...n.position } })),
             cooperativeLinks: state.cooperativeLinks.map(link => ({
                 agentAId: link.agent_a?.id || link.agent_a_id || null,
                 agentBId: link.agent_b?.id || link.agent_b_id || null,
@@ -403,6 +404,7 @@ export function deserializeState(data, spatialHash) {
         setHotspots(s.foodHotspots);
     }
     state.corpses = (s.corpses || []).map(c => deepClone(c));
+    state.nutrients = (s.nutrients || []).map(n => ({ ...n, position: { ...n.position } }));
 
     // Restore agents & rebuild entityIndex + spatialHash
     const agentMap = new Map();
